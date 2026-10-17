@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PhoneCam Pro — OBS Source</title>
+    <title>Lensvia — OBS Source</title>
     <style>
         * {
             margin: 0;
@@ -130,7 +130,7 @@
 
             // Apply filter changes from desktop
             socket.on('filter-change', (data) => {
-                const filterDef = PHONECAM.FILTERS[data.filter];
+                const filterDef = LENSVIA.FILTERS[data.filter];
                 if (filterDef) {
                     video.style.filter = filterDef.css === 'none' ? '' : filterDef.css;
                 }
@@ -139,7 +139,7 @@
             function setupRTC() {
                 if (rtc) rtc.close();
 
-                rtc = new PhoneCamRTC('desktop', socket, roomId);
+                rtc = new LensviaRTC('desktop', socket, roomId);
                 rtc.createPeerConnection();
 
                 rtc.onRemoteStream = (stream) => {

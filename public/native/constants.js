@@ -1,10 +1,10 @@
 /**
- * constants.js — Shared configuration for PhoneCam Pro
+ * constants.js — Shared configuration for Lensvia
  */
 
-const PHONECAM = {
+const LENSVIA = {
     // App info
-    APP_NAME: 'PhoneCam Pro',
+    APP_NAME: 'Lensvia',
     VERSION: '1.0.0',
 
     // WebRTC ICE Servers
@@ -49,6 +49,15 @@ const PHONECAM = {
         ultra:  8000
     },
 
+    // Tope de bitrate REAL por resolución (bps): al cambiar resolución
+    // también cambia el tope del transmisor, si no seguiría a 8Mbps.
+    BITRATE_BY_RES: {
+        '480p':  1500000,
+        '720p':  3500000,
+        '1080p': 6000000,
+        '4k':    12000000
+    },
+
     // Socket events
     EVENTS: {
         // Connection
@@ -86,15 +95,16 @@ const PHONECAM = {
         CAPABILITIES:    'capabilities'
     },
 
-    // Reconnection
+    // Reconnection: intentos infinitos con backoff topado para que
+    // la app sola vuelva a conectar mientras esté abierta.
     RECONNECT: {
-        MAX_ATTEMPTS: 10,
+        MAX_ATTEMPTS: Infinity,
         BASE_DELAY: 1000,
-        MAX_DELAY: 30000
+        MAX_DELAY: 8000
     }
 };
 
 // Export for both browser and Node.js
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = PHONECAM;
+    module.exports = LENSVIA;
 }

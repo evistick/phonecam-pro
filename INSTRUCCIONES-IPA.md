@@ -1,4 +1,4 @@
-# Cómo generar el IPA de PhoneCam Pro
+# Cómo generar el IPA de Lensvia
 
 Notas para reconstruir el `.ipa` del iPhone cada vez que se pida. La app es una web
 (`public/mobile`) envuelta en **Capacitor** (`ios/`). El IPA se genera **sin firma**
@@ -14,20 +14,20 @@ el IPA automáticamente en cada push a `main`.
 1. Editar la app (`public/mobile/`) o el bundle nativo (`public/native/`).
 2. `git add . && git commit -m "..." && git push origin main`.
 3. Esperar la build (≈4-6 min) y verificar su resultado:
-   - Estado: https://github.com/evistick/phonecam-pro/actions
-   - API: `GET https://api.github.com/repos/evistick/phonecam-pro/actions/runs`
+   - Estado: https://github.com/evistick/lensvia/actions
+   - API: `GET https://api.github.com/repos/evistick/lensvia/actions/runs`
 4. Resultados de la build:
    - **Release estable (sin login, link fijo):**
-     `https://github.com/evistick/phonecam-pro/releases/download/test-build/PhoneCamPro-unsigned.ipa`
-   - **Artefacto** `PhoneCamPro-ipa` en la página de Actions (requiere login, expira a los 90 días).
+     `https://github.com/evistick/lensvia/releases/download/test-build/Lensvia-unsigned.ipa`
+   - **Artefacto** `Lensvia-ipa` en la página de Actions (requiere login, expira a los 90 días).
 
 > El tag/release `test-build` se borra y re-crea en cada build con el IPA nuevo, así el link de
-> descarga nunca cambia. Por eso el archivo local `build/PhoneCamPro-unsigned.ipa` puede
+> descarga nunca cambia. Por eso el archivo local `build/Lensvia-unsigned.ipa` puede
 > re-descargarse desde ese link tras cada build.
 
 ### Qué hace el workflow
 `npm ci` → `npx cap sync ios` → `xcodebuild archive` con `CODE_SIGNING_ALLOWED=NO` →
-empaqueta `Payload/PhoneCamPro.app` en `PhoneCamPro-unsigned.ipa` → sube artefacto → lo
+empaqueta `Payload/Lensvia.app` en `Lensvia-unsigned.ipa` → sube artefacto → lo
 publica como asset del release `test-build` (`GH_TOKEN: ${{ github.token }}`, permiso
 `contents: write`).
 
@@ -40,19 +40,19 @@ Si `npx` está bloqueado por ExecutionPolicy, usar:
 ## Camino B — Local en un Mac (necesita Xcode)
 
 ```bash
-git clone https://github.com/evistick/phonecam-pro.git
-cd phonecam-pro
+git clone https://github.com/evistick/lensvia.git
+cd lensvia
 npm install
 npx cap sync ios
 
 # IPA sin firmar (para sideload)
 xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
-  -archivePath build/PhoneCamPro.xcarchive -destination 'generic/platform=iOS' \
+  -archivePath build/Lensvia.xcarchive -destination 'generic/platform=iOS' \
   archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 
 mkdir -p build/ipa/Payload
-cp -R build/PhoneCamPro.xcarchive/Products/Applications/App.app build/ipa/Payload/PhoneCamPro.app
-cd build/ipa && zip -r ../PhoneCamPro-unsigned.ipa Payload
+cp -R build/Lensvia.xcarchive/Products/Applications/App.app build/ipa/Payload/Lensvia.app
+cd build/ipa && zip -r ../Lensvia-unsigned.ipa Payload
 ```
 
 ### IPA firmado (si `build-ios.yml` no alcanza)
@@ -64,7 +64,7 @@ cd build/ipa && zip -r ../PhoneCamPro-unsigned.ipa Payload
 
 ## Datos del proyecto iOS
 
-- **Bundle ID:** `com.phonecam.pro` (en `capacitor.config.ts`, `appId`).
+- **Bundle ID:** `com.lensvia.app` (en `capacitor.config.ts`, `appId`).
 - **webDir:** `public/native` — `npx cap sync ios` copia los assets a `ios/App/App/public`
   (esa carpeta está en `.gitignore`, se regenera).
 - **Info.plist** (`ios/App/App/Info.plist`) ya tiene:
@@ -92,5 +92,5 @@ cd build/ipa && zip -r ../PhoneCamPro-unsigned.ipa Payload
 2. ¿Quiero la **app nativa** actualizada? → replicar los mismos cambios en `public/native/*`
    (index.html / app.js / style.css son tres archivos hermanos) y luego push para rehacer el IPA.
 3. ¿El server necesita correr en el PC? → sí, la app se conecta a `https://<ip-del-pc>:3000`
-   (HTTPS con certs locales; el certificado raíz se instala con `PhoneCamPro-Trust.mobileconfig`).
-4. Copia local del IPA: `build/PhoneCamPro-unsigned.ipa` (sobreescribible desde el link del release).
+   (HTTPS con certs locales; el certificado raíz se instala con `Lensvia-Trust.mobileconfig`).
+4. Copia local del IPA: `build/Lensvia-unsigned.ipa` (sobreescribible desde el link del release).

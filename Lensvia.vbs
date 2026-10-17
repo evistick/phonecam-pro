@@ -1,4 +1,4 @@
-' PhoneCam Pro — Lanzador silencioso de la aplicacion de escritorio
+' Lensvia — Lanzador silencioso de la aplicacion de escritorio
 Set WshShell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 currentDir = fso.GetParentFolderName(WScript.ScriptFullName)

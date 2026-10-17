@@ -1,5 +1,5 @@
 /**
- * main.js — PhoneCam Pro Electron Desktop Application
+ * main.js — Lensvia Electron Desktop Application
  * Embeds the Node.js server and provides a native Windows desktop experience
  */
 
@@ -32,8 +32,11 @@ function createWindow() {
         minWidth: 960,
         minHeight: 620,
         frame: false,
-        backgroundColor: '#08081a',
-        title: 'PhoneCam Pro',
+        transparent: true,
+        backgroundColor: '#00000000',
+        hasShadow: true,
+        roundedCorners: true,
+        title: 'Lensvia',
         icon: iconPath,
         autoHideMenuBar: false,
         webPreferences: {
@@ -69,7 +72,7 @@ function createWindow() {
     // Build Desktop Application Menu
     const menuTemplate = [
         {
-            label: 'PhoneCam Pro',
+            label: 'Lensvia',
             submenu: [
                 {
                     label: '📱 Abrir versión Móvil en navegador',
@@ -125,7 +128,7 @@ function createWindow() {
                     click: () => {
                         dialog.showMessageBox(mainWindow, {
                             type: 'info',
-                            title: 'PhoneCam Pro — Atajos y Ayuda',
+                            title: 'Lensvia — Atajos y Ayuda',
                             message: 'Atajos de teclado en el visor:\n\n' +
                                 '• F: Pantalla Completa\n' +
                                 '• P: Picture-in-Picture\n' +
@@ -135,7 +138,7 @@ function createWindow() {
                                 '• M: Modo Espejo Horizontal\n\n' +
                                 'Integración con OBS Studio:\n' +
                                 '1. Añade una fuente tipo "Navegador" en OBS.\n' +
-                                '2. Pega la URL generada en el panel de PhoneCam Pro.\n' +
+                                '2. Pega la URL generada en el panel de Lensvia.\n' +
                                 '3. Haz clic en "Iniciar cámara virtual" en OBS.',
                             buttons: ['Entendido']
                         });

@@ -1,6 +1,6 @@
-# 📸 PhoneCam Pro
+# 📸 Lensvia
 
-**PhoneCam Pro** convierte tu iPhone en una webcam HD profesional para tu PC, con la experiencia de **Camo Studio**: app nativa en el iPhone, panel de control en el escritorio y salida a OBS Studio como cámara virtual.
+**Lensvia** convierte tu iPhone en una webcam HD profesional para tu PC: app nativa en el iPhone, panel de control en el escritorio y salida a OBS Studio como cámara virtual.
 
 ---
 
@@ -44,12 +44,12 @@ iOS solo permite la cámara en páginas HTTPS **confiables**. El proyecto incluy
 npm run generate-ca
 ```
 
-Genera `certs/` (CA + certificado firmado) y el perfil `PhoneCamPro-Trust.mobileconfig`.
+Genera `certs/` (CA + certificado firmado) y el perfil `Lensvia-Trust.mobileconfig`.
 
 **Instalación en el iPhone (una sola vez):**
-1. Lleva `PhoneCamPro-Trust.mobileconfig` a tu iPhone (AirDrop, iCloud Drive, WhatsApp…).
+1. Lleva `Lensvia-Trust.mobileconfig` a tu iPhone (AirDrop, iCloud Drive, WhatsApp…).
 2. *Ajustes → General → Gestión de VPN y dispositivos* → Instala el perfil.
-3. *Ajustes → General → Información → Ajustes de confianza de certificados* → activa **PhoneCam Pro Root CA**.
+3. *Ajustes → General → Información → Ajustes de confianza de certificados* → activa **Lensvia Root CA**.
 4. A partir de ahí la cámara funciona en Safari, en la app nativa y en OBS.
 
 ---
@@ -57,7 +57,7 @@ Genera `certs/` (CA + certificado firmado) y el perfil `PhoneCamPro-Trust.mobile
 ## 🚀 Cómo iniciar el escritorio
 
 1. `npm install` (la primera vez).
-2. Doble clic en `PhoneCam-Pro.vbs` (o `start.bat`, o `npm start`).
+2. Doble clic en `Lensvia.vbs` (o `start.bat`, o `npm start`).
 3. En el iPhone abre la app nativa o Safari y conéctate a la IP mostrada.
 4. Escanea el QR con la app del iPhone.
 
@@ -67,7 +67,7 @@ Genera `certs/` (CA + certificado firmado) y el perfil `PhoneCamPro-Trust.mobile
 
 1. Abre **OBS Studio**.
 2. *Fuentes → + → Navegador (Browser)*.
-3. Pega la **URL OBS** que aparece en el panel de PhoneCam Pro.
+3. Pega la **URL OBS** que aparece en el panel de Lensvia.
 4. Ancho `1920`, Alto `1080`, FPS `60`.
 5. En OBS: *Controles → Iniciar cámara virtual*.
 6. En Zoom/Discord/Teams selecciona **OBS Virtual Camera**.
@@ -111,7 +111,7 @@ El workflow `.github/workflows/build-ios.yml` compila la app en un runner de mac
 
 1. Sube este proyecto a un repositorio de GitHub.
 2. Abre *Actions → Build iPhone App (IPA) → Run workflow*.
-3. Descarga el artifact `PhoneCamPro-ipa`.
+3. Descarga el artifact `Lensvia-ipa`.
 4. Instálalo en tu iPhone con **Sideloadly** o **AltStore** (firma con tu Apple ID).
 
 > El IPA se genera sin firma para que lo firme Sideloadly/AltStore con tu Apple ID (validez de 7 días en cuenta gratuita).
@@ -121,7 +121,7 @@ El workflow `.github/workflows/build-ios.yml` compila la app en un runner de mac
 ## 📁 Estructura
 
 ```
-phonecam-pro/
+lensvia/
 ├── .github/workflows/build-ios.yml  # Build automático del IPA
 ├── ios/                             # Proyecto Xcode (Capacitor)
 ├── public/

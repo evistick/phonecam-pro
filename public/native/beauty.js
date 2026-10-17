@@ -1,5 +1,5 @@
 /**
- * PhoneCam Pro — Beauty pipeline (iPhone) — v3 "Instagram/TikTok style"
+ * Lensvia — Beauty pipeline (iPhone) — v3 "Instagram/TikTok style"
  *
  * Objetivo: alisar el rostro y aclarar la piel SOLO en la cara, sin difuminar el
  * fondo, con aspecto natural (sin "parche" visible) y fluido a 60fps.
@@ -13,7 +13,7 @@
  *  - Procesado en baja resolución: rápido y fluido.
  *
  * API externa (inalterada): start / configure / updateRaw / getTrack /
- * getRawTrack / stop. Expone root.PhoneCamBeauty.
+ * getRawTrack / stop. Expone root.LensviaBeauty.
  */
 (function (root) {
     'use strict';
@@ -356,7 +356,7 @@
         applyRetouch();
     }
 
-    root.PhoneCamBeauty = {
+    root.LensviaBeauty = {
         async start(opts) {
             if (beauty.active) return beauty.outTrack;
             beauty.params = {

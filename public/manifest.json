@@ -1,6 +1,6 @@
 {
-  "name": "PhoneCam Pro",
-  "short_name": "PhoneCam",
+  "name": "Lensvia",
+  "short_name": "Lensvia",
   "description": "Convierte tu teléfono en una webcam HD profesional",
   "start_url": "/mobile/",
   "display": "standalone",

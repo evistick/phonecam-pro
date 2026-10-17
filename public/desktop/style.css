@@ -1,11 +1,11 @@
 /* ═══════════════════════════════════════════════════════
-   PhoneCam Pro — Desktop Client Styles
+   Lensvia — Desktop Client Styles
    Compact Apple-style UI with dark/light theme support
    ═══════════════════════════════════════════════════════ */
 
 :root {
-    /* Dark theme (macOS-like) */
-    --bg-app: #1b1b1f;
+    /* Dark theme (casi negro) */
+    --bg-app: #060608;
     --bg-primary: #232327;
     --bg-secondary: #2c2c2e;
     --bg-card: #2c2c2e;
@@ -41,10 +41,10 @@
     --thumb: #f2f2f7;
     --track: rgba(255, 255, 255, 0.16);
     --wallpaper:
-        radial-gradient(44rem 36rem at 16% 12%, rgba(10, 132, 255, 0.17), transparent 60%),
-        radial-gradient(40rem 32rem at 84% 82%, rgba(175, 82, 222, 0.15), transparent 60%),
-        radial-gradient(36rem 32rem at 72% 14%, rgba(48, 209, 88, 0.11), transparent 55%),
-        linear-gradient(165deg, #141419 0%, #1e1e24 55%, #232429 100%);
+        radial-gradient(44rem 36rem at 16% 12%, rgba(10, 132, 255, 0.13), transparent 60%),
+        radial-gradient(40rem 32rem at 84% 82%, rgba(175, 82, 222, 0.11), transparent 60%),
+        radial-gradient(36rem 32rem at 72% 14%, rgba(48, 209, 88, 0.08), transparent 55%),
+        linear-gradient(165deg, #08080a 0%, #0d0d10 55%, #121215 100%);
 }
 
 /* Light theme (macOS-like) */
@@ -86,11 +86,15 @@
     box-sizing: border-box;
 }
 
+html {
+    background: transparent;
+}
+
 html, body {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: var(--bg-app);
+    background: transparent;
     color: var(--text-primary);
     font-family: var(--font);
     font-size: 12px;
@@ -98,12 +102,16 @@ html, body {
     -webkit-font-smoothing: antialiased;
 }
 
+body {
+    background: transparent;
+}
+
 #app {
     position: absolute;
-    inset: 12px;
+    inset: 10px;
     display: flex;
     flex-direction: column;
-    border-radius: 14px;
+    border-radius: 28px;
     overflow: hidden;
     background: var(--wallpaper);
     border: 1px solid var(--border);
@@ -111,6 +119,13 @@ html, body {
         0 0 0 1px rgba(255, 255, 255, 0.04),
         0 20px 60px rgba(0, 0, 0, 0.5),
         0 6px 22px rgba(0, 0, 0, 0.28);
+}
+
+/* Sin redondeo cuando la ventana está maximizada / a pantalla completa */
+body.is-maximized #app {
+    inset: 0;
+    border-radius: 0;
+    border: none;
 }
 
 @media (max-width: 820px) {
@@ -319,11 +334,31 @@ html, body {
     pointer-events: auto;
 }
 
+/* Escala proporcional del contenido interior: cuando la ventana se achica
+   (otra pantalla, modo ventana), todo lo de adentro se encoge en proporción
+   y no se deforma ni se desborda. Solo interior: posiciones, tamaños de
+   caja, arrastre y resize siguen en píxeles normales. */
+#main {
+    --wzoom: 1;
+}
+
+.win > .window-bar,
+.win > .ctrl-header,
+.win > .ctrl-body,
+.win > .connect-content,
+.win > #video-wrapper {
+    zoom: var(--wzoom);
+}
+
 .win.z-top {
     z-index: 60;
+    /* Halo degradado por capas: se difumina hacia afuera como en los botones */
     box-shadow:
         0 22px 60px rgba(0, 0, 0, 0.55),
-        0 0 0 1px var(--border-active);
+        0 0 0 1px rgba(255, 200, 90, 0.55),
+        0 0 8px rgba(255, 200, 90, 0.35),
+        0 0 22px rgba(255, 200, 90, 0.18),
+        0 0 46px rgba(255, 200, 90, 0.08);
 }
 
 .win.z-top .window-bar,
@@ -342,6 +377,15 @@ body.resizing .win {
     transition: none;
 }
 
+/* Durante el arrastre se apaga el blur (la app corre sin GPU y el
+   blur por software es lo que más alentaba el movimiento).
+   Al soltar, el blur vuelve solo. */
+body.dragging .win,
+body.resizing .win {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
 body.dragging .win:not(.win-dragging) {
     opacity: 0.7;
 }
@@ -349,7 +393,10 @@ body.dragging .win:not(.win-dragging) {
 .win.win-dragging {
     box-shadow:
         0 26px 70px rgba(0, 0, 0, 0.6),
-        0 0 0 1px var(--border-active);
+        0 0 0 1px rgba(255, 200, 90, 0.55),
+        0 0 8px rgba(255, 200, 90, 0.35),
+        0 0 22px rgba(255, 200, 90, 0.18),
+        0 0 46px rgba(255, 200, 90, 0.08);
     opacity: 1;
 }
 
@@ -427,35 +474,37 @@ body.dragging .win:not(.win-dragging) {
 /* ─── Connect Panel ─────────────────────────────────── */
 
 #connect-panel {
-    max-width: 400px;
+    max-width: 300px;
 }
 
 .connect-content {
-    padding: 26px 30px;
+    padding: 22px 26px 20px;
     text-align: center;
 }
 
-.connect-icon {
-    font-size: 44px;
-    margin-bottom: 10px;
-    animation: float 3s ease-in-out infinite;
+/* Versión limpia y ultra-compacta: cabe arriba sin tocar los paneles */
+.connect-content.clean {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 16px 12px;
 }
 
-@keyframes float {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-6px); }
-}
-
-.connect-content h2 {
-    font-size: 18px;
+.connect-content.clean h2 {
+    font-size: 14px;
     font-weight: 700;
-    margin-bottom: 4px;
+    letter-spacing: -0.2px;
+    margin: 0;
+}
+
+.connect-content.clean .connect-desc {
+    font-size: 11px;
+    margin: -5px 0 0;
 }
 
 .connect-desc {
     color: var(--text-secondary);
     font-size: 12px;
-    margin-bottom: 20px;
     max-width: 300px;
     margin-left: auto;
     margin-right: auto;
@@ -463,23 +512,24 @@ body.dragging .win:not(.win-dragging) {
 
 .connect-mode-selector {
     display: flex;
-    gap: 8px;
-    margin: 0 auto 12px;
-    max-width: 300px;
+    gap: 5px;
+    margin: 0 auto;
+    width: 100%;
+    max-width: 100%;
     background: var(--bg-input);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 12px;
     padding: 4px;
 }
 
 .mode-btn {
     flex: 1;
-    padding: 8px 10px;
+    padding: 6px 6px;
     border: none;
     border-radius: 8px;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
     cursor: pointer;
     transition: background 0.15s, color 0.15s;
@@ -505,28 +555,49 @@ body.dragging .win:not(.win-dragging) {
 
 .mode-title {
     text-align: center;
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 600;
-    margin-bottom: 12px;
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.2px;
+    margin: 0;
+}
+
+.connect-row {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+}
+
+.connect-side {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.connect-side .connect-info {
+    flex: 1;
 }
 
 #qr-container {
-    width: 168px;
-    height: 168px;
-    margin: 0 auto 16px;
+    width: 108px;
+    height: 108px;
+    margin: 0;
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     background: #fff;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
+    border-radius: 14px;
+    border: none;
     overflow: hidden;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
 }
 
 #qr-image {
-    width: 152px;
-    height: 152px;
+    width: 96px;
+    height: 96px;
     image-rendering: pixelated;
 }
 
@@ -552,27 +623,44 @@ body.dragging .win:not(.win-dragging) {
     to { transform: rotate(360deg); }
 }
 
+.connect-info {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.connect-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 0 -4px;
+}
+
 .room-code-display {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    margin-bottom: 8px;
+    gap: 6px 8px;
+    margin: 0;
+    flex-wrap: wrap;
 }
 
 .room-label, .url-label {
-    font-size: 10px;
+    font-size: 9px;
     color: var(--text-muted);
     text-transform: uppercase;
-    letter-spacing: 0.8px;
+    letter-spacing: 0.6px;
     font-weight: 600;
 }
 
 .room-code {
     font-family: var(--font-mono);
-    font-size: 20px;
+    font-size: 16px;
     font-weight: 700;
-    letter-spacing: 4px;
+    letter-spacing: 2px;
     color: var(--accent-light);
 }
 
@@ -580,24 +668,24 @@ body.dragging .win:not(.win-dragging) {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    margin-bottom: 16px;
+    gap: 6px;
+    margin: 0;
     flex-wrap: wrap;
 }
 
 .url-text {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 10px;
     color: var(--text-secondary);
     word-break: break-all;
-    max-width: 260px;
+    max-width: 200px;
 }
 
 .copy-btn {
     background: none;
     border: none;
     cursor: pointer;
-    font-size: 13px;
+    font-size: 12px;
     padding: 3px;
     opacity: 0.5;
     transition: opacity var(--transition);
@@ -624,6 +712,13 @@ body.dragging .win:not(.win-dragging) {
     background: var(--bg-hover);
     color: var(--text-primary);
     border-color: var(--border-active);
+}
+
+.btn-secondary.btn-block {
+    width: 100%;
+    padding: 6px 12px;
+    border-radius: 10px;
+    font-size: 11px;
 }
 
 /* ─── Video Panel ───────────────────────────────────── */
@@ -654,6 +749,8 @@ body.dragging .win:not(.win-dragging) {
     height: 100%;
     object-fit: contain;
     background: #000;
+    /* Los ajustes de imagen se deslizan suave en vez de saltar */
+    transition: filter 0.15s ease-out;
 }
 
 #face-overlay {
@@ -943,6 +1040,79 @@ body.dragging .win:not(.win-dragging) {
     color: var(--warning);
 }
 
+/* ─── Botones de cámara: solo icono, sin azul ─────────── */
+/* Apagado = oscuro, Encendido (.active / .flash-on) = claro */
+.cam-row .cam-icon-btn {
+    flex: 1;
+    padding: 10px 4px;
+    background: rgba(127, 127, 127, 0.10);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    color: var(--text-muted);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background var(--transition), color var(--transition), transform 0.1s;
+}
+
+.cam-row .cam-icon-btn span {
+    font-size: 18px;
+    line-height: 1;
+    filter: grayscale(0.6);
+    opacity: 0.55;
+    transition: filter var(--transition), opacity var(--transition);
+}
+
+.cam-row .cam-icon-btn:hover {
+    background: rgba(127, 127, 127, 0.18);
+    border-color: transparent;
+    color: var(--text-secondary);
+}
+
+.cam-row .cam-icon-btn:active {
+    transform: scale(0.94);
+}
+
+.cam-row .cam-icon-btn.active,
+.cam-row .cam-icon-btn.flash-on {
+    background: rgba(127, 127, 127, 0.30);
+    border-color: transparent;
+    color: var(--text-primary);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.cam-row .cam-icon-btn.active span,
+.cam-row .cam-icon-btn.flash-on span {
+    filter: none;
+    opacity: 1;
+}
+
+/* Brillo dorado en todo botón de icono activo
+   (belleza, micrófono, flash, cambiar cámara) */
+.cam-row .cam-icon-btn.active,
+.cam-row .cam-icon-btn.flash-on {
+    box-shadow:
+        0 0 14px rgba(255, 200, 90, 0.35),
+        inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+/* Sliders de belleza separados del botón de encendido */
+.beauty-sliders {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+/* Sliders apagados (belleza desactivada) */
+input[type="range"].pill:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
 /* Control groups */
 .ctrl-group {
     margin-bottom: 10px;
@@ -1072,6 +1242,7 @@ body.dragging .win:not(.win-dragging) {
     color: var(--text-primary);
     font-weight: 600;
     box-shadow:
+        0 0 12px rgba(255, 200, 90, 0.30),
         0 1px 3px rgba(0, 0, 0, 0.28),
         inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
@@ -1220,6 +1391,69 @@ input[type="range"]::-moz-range-thumb {
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
+/* ─── Sliders píldora (brillo / contraste / saturación) ── */
+/* Barra gruesa de orillas redondeadas con indicador delgado,
+   sin el círculo grande. Relleno vía --p desde JS. */
+input[type="range"].pill {
+    height: 14px;
+    border-radius: 9px;
+    /* Capa 1: marca del centro (neutro). Capa 2: relleno bipolar
+       desde el centro hasta el indicador. */
+    background:
+        linear-gradient(to right,
+            transparent calc(var(--c, 50%) - 1px),
+            rgba(255, 255, 255, 0.75) calc(var(--c, 50%) - 1px),
+            rgba(255, 255, 255, 0.75) calc(var(--c, 50%) + 1px),
+            transparent calc(var(--c, 50%) + 1px)),
+        linear-gradient(to right,
+            var(--track) 0 var(--from, 50%),
+            var(--accent-strong) var(--from, 50%) var(--to, 50%),
+            var(--track) var(--to, 50%) 100%);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+input[type="range"].pill::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 5px;
+    height: 22px;
+    border-radius: 3px;
+    background: #fff;
+    border: none;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+    cursor: pointer;
+    transition: transform 0.12s ease-out;
+}
+
+input[type="range"].pill::-webkit-slider-thumb:hover {
+    transform: scaleY(1.12);
+}
+
+input[type="range"].pill::-webkit-slider-thumb:active {
+    cursor: pointer;
+    box-shadow: 0 0 0 5px var(--accent-glow);
+}
+
+input[type="range"].pill::-moz-range-track {
+    height: 14px;
+    border-radius: 9px;
+    background: var(--track);
+}
+
+input[type="range"].pill::-moz-range-progress {
+    height: 14px;
+    border-radius: 9px;
+    background: var(--accent-strong);
+}
+
+input[type="range"].pill::-moz-range-thumb {
+    width: 5px;
+    height: 22px;
+    border-radius: 3px;
+    background: #fff;
+    border: none;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
+}
+
 /* ─── Virtual Camera Panel ──────────────────────────── */
 
 .obs-desc {
@@ -1229,22 +1463,25 @@ input[type="range"]::-moz-range-thumb {
     line-height: 1.5;
 }
 
+/* Mismo estilo neutro que belleza/cámara: sin azul, con brillo al activar */
 .obs-virtual-btn {
     width: 100%;
     margin-bottom: 8px;
-    padding: 7px 12px;
-    border-radius: var(--radius-sm);
-    border: none;
-    background: var(--accent-strong);
-    color: #fff;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: rgba(127, 127, 127, 0.10);
+    color: var(--text-muted);
+    font-family: var(--font);
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
-    transition: opacity 0.2s, transform 0.1s;
+    transition: background var(--transition), color var(--transition), transform 0.1s;
 }
 
 .obs-virtual-btn:hover {
-    opacity: 0.9;
+    background: rgba(127, 127, 127, 0.18);
+    color: var(--text-secondary);
 }
 
 .obs-virtual-btn:active {
@@ -1257,7 +1494,11 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .obs-virtual-btn.active {
-    background: var(--danger);
+    background: rgba(127, 127, 127, 0.30);
+    color: var(--text-primary);
+    box-shadow:
+        0 0 14px rgba(255, 200, 90, 0.35),
+        inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
 .obs-status {
@@ -1395,6 +1636,113 @@ input[type="range"]::-moz-range-thumb {
 #audio-panel .ctrl-action-btn.active {
     background: var(--accent-glow);
     border-color: var(--border-active);
+}
+
+/* ─── VU meter (ganancia verde / amarillo / rojo) ─────── */
+.vu-meter-wrap {
+    margin-top: 8px;
+    padding: 8px 10px 6px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+
+.vu-meter-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+}
+
+.vu-label {
+    color: var(--text-secondary);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+}
+
+.vu-db {
+    color: var(--accent-light);
+    font-weight: 700;
+    min-width: 64px;
+    text-align: right;
+}
+
+.vu-clip {
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: rgba(127, 127, 127, 0.2);
+    color: var(--text-muted);
+    letter-spacing: 0.5px;
+    transition: all 0.15s;
+}
+
+.vu-clip.on {
+    background: var(--danger);
+    color: #fff;
+    box-shadow: 0 0 8px var(--danger-glow);
+}
+
+.vu-meter {
+    position: relative;
+    height: 14px;
+    border-radius: 7px;
+    overflow: hidden;
+    background:
+        linear-gradient(to right,
+            rgba(48, 209, 88, 0.22) 0%, rgba(48, 209, 88, 0.22) 60%,
+            rgba(255, 159, 10, 0.22) 60%, rgba(255, 159, 10, 0.22) 85%,
+            rgba(255, 69, 58, 0.22) 85%, rgba(255, 69, 58, 0.22) 100%);
+    border: 1px solid var(--border);
+}
+
+.vu-fill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 0%;
+    background:
+        linear-gradient(to right,
+            #30d158 0%, #30d158 60%,
+            #ff9f0a 60%, #ff9f0a 85%,
+            #ff453a 85%, #ff453a 100%);
+    filter: brightness(1.15) saturate(1.2);
+    transition: width 0.05s linear;
+}
+
+.vu-meter::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(to right,
+        transparent 0, transparent calc(10% - 1px),
+        rgba(0, 0, 0, 0.45) calc(10% - 1px), rgba(0, 0, 0, 0.45) 10%);
+    pointer-events: none;
+}
+
+.vu-peak {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0%;
+    width: 2px;
+    background: #fff;
+    box-shadow: 0 0 4px rgba(255, 255, 255, 0.9);
+    transition: left 0.05s linear;
+}
+
+.vu-scale {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 3px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--text-muted);
 }
 
 /* ─── Animations ────────────────────────────────────── */

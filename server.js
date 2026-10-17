@@ -1,5 +1,5 @@
 /**
- * server.js — PhoneCam Pro Server
+ * server.js — Lensvia Server
  * HTTPS + Socket.IO signaling server with QR code generation
  */
 
@@ -80,7 +80,7 @@ if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
     // Generate certs on the fly
     try {
         const selfsigned = require('selfsigned');
-        const attrs = [{ name: 'commonName', value: 'PhoneCam Pro' }];
+        const attrs = [{ name: 'commonName', value: 'Lensvia' }];
         const opts = {
             keySize: 2048,
             days: 365,
@@ -186,8 +186,8 @@ app.get('/api/info', (req, res) => {
     });
 });
 
-// ─── Virtual Camera (PhoneCam Pro DirectShow filter) ─────────
-// Feeds the "PhoneCam Pro" virtual camera (obs-virtualsource.dll)
+// ─── Virtual Camera (Lensvia DirectShow filter) ─────────
+// Feeds the "Lensvia" virtual camera (obs-virtualsource.dll)
 // through the OBSVirtualCamVideo shared-memory queue. The vcam-feed
 // helper creates the queue and writes NV12 frames received on stdin.
 const VCAM_PATH = path.join(__dirname, 'vcam-feed', 'vcam-feed.exe');
@@ -250,7 +250,7 @@ app.post('/api/virtualcam', (req, res) => {
         if (!result.ok) {
             return res.status(500).json({ error: result.error });
         }
-        res.json({ ok: true, device: 'PhoneCam Pro', w, h, fps });
+        res.json({ ok: true, device: 'Lensvia', w, h, fps });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -263,7 +263,7 @@ app.post('/api/virtualcam/stop', (req, res) => {
 
 // Virtual camera status
 app.get('/api/virtualcam/status', (req, res) => {
-    res.json({ active: vcam.active, w: vcam.w, h: vcam.h, fps: vcam.fps, device: 'PhoneCam Pro' });
+    res.json({ active: vcam.active, w: vcam.w, h: vcam.h, fps: vcam.fps, device: 'Lensvia' });
 });
 
 // Room management
@@ -370,6 +370,11 @@ socketServer.on('connection', (socket) => {
         }
 
         const room = rooms.get(roomId);
+        // Si había un borrado programado por desconexión, se cancela: volvió alguien.
+        if (room.deleteTimer) {
+            clearTimeout(room.deleteTimer);
+            room.deleteTimer = null;
+        }
         if (role === 'desktop' || role === 'monitor') {
             if (!room.desktops) room.desktops = [];
             room.desktops.push(socket.id);
@@ -524,14 +529,25 @@ socketServer.on('connection', (socket) => {
         if (currentRoom) {
             relay(currentRoom, 'peer-left', { role: clientRole, id: socket.id }, socket);
 
-            // Clean up room if the main desktop leaves
+            // Clean up room if the main desktop leaves — con 60s de gracia
+            // para que un micro-corte no mate la sala (el escritorio y el
+            // teléfono reingresan a la misma sala al reconectar).
             if (clientRole === 'desktop') {
-                const room = rooms.get(currentRoom);
+                const roomId = currentRoom;
+                const room = rooms.get(roomId);
                 if (room && room.desktops) {
                     room.desktops = room.desktops.filter(id => id !== socket.id);
                 }
-                rooms.delete(currentRoom);
-                console.log(`🗑️  Room deleted: ${currentRoom}`);
+                if (room && !room.deleteTimer) {
+                    room.deleteTimer = setTimeout(() => {
+                        const r = rooms.get(roomId);
+                        if (r && (!r.desktops || r.desktops.length === 0)) {
+                            rooms.delete(roomId);
+                            console.log(`🗑️  Room deleted (timeout): ${roomId}`);
+                        }
+                        if (r) r.deleteTimer = null;
+                    }, 60000);
+                }
             } else if (clientRole === 'monitor') {
                 const room = rooms.get(currentRoom);
                 if (room && room.desktops) {
@@ -590,7 +606,7 @@ function startServer(cb) {
         const protocol = server instanceof https.Server ? 'https' : 'http';
         console.log('');
         console.log('╔══════════════════════════════════════════════════╗');
-        console.log('║          📸 PhoneCam Pro v1.0.0                 ║');
+        console.log('║          📸 Lensvia v1.0.0                       ║');
         console.log('╠══════════════════════════════════════════════════╣');
         console.log(`║  🖥️  Desktop: ${protocol}://${LOCAL_IP}:${PORT}/desktop/`);
         console.log(`║  📱 Mobile:  ${protocol}://${LOCAL_IP}:${PORT}/mobile/`);

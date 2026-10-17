@@ -1,4 +1,4 @@
-// vcam-feed.cs — PhoneCam Pro virtual camera feeder
+// vcam-feed.cs — Lensvia virtual camera feeder
 // Creates the OBSVirtualCamVideo shared memory queue (same protocol as
 // OBS / pyvirtualcam) and writes NV12 frames received from stdin.
 // Compile (x64): csc /platform:x64 /optimize+ /out:vcam-feed.exe vcam-feed.cs

@@ -1,5 +1,5 @@
 /**
- * app.js — PhoneCam Pro Mobile Client (iPhone & Android)
+ * app.js — Lensvia Mobile Client (iPhone & Android)
  * Live camera QR scanning with auto-connect, WebRTC 1080p 60fps streaming & full controls
  */
 
@@ -10,7 +10,7 @@
     const state = {
         socket: null,
         rtc: null,
-        rtcs: {}, // multi-peer: peerId -> PhoneCamRTC
+        rtcs: {}, // multi-peer: peerId -> LensviaRTC
         knownPeers: new Set(),
         roomId: null,
         serverUrl: null,
@@ -66,11 +66,23 @@ facingMode: 'environment', // 'user' or 'environment'
     const quickBeautyBtn = $('#btn-quick-beauty');
 
     // ─── Initialize ─────────────────────────────────────────
-    const LAST_ROOM_KEY = 'phonecam-last-room';
+    const LAST_ROOM_KEY = 'lensvia-last-room';
 
     function init() {
+        // Migración por renombre PhoneCam → Lensvia: conserva sala, ID y servidor.
+        try {
+            if (!localStorage.getItem('lensvia-last-room') && localStorage.getItem('phonecam-last-room')) {
+                localStorage.setItem('lensvia-last-room', localStorage.getItem('phonecam-last-room'));
+            }
+            if (!localStorage.getItem('lensvia-device-id') && localStorage.getItem('phonecam-device-id')) {
+                localStorage.setItem('lensvia-device-id', localStorage.getItem('phonecam-device-id'));
+            }
+            if (!localStorage.getItem('lensvia-server') && localStorage.getItem('phonecam-server')) {
+                localStorage.setItem('lensvia-server', localStorage.getItem('phonecam-server'));
+            }
+        } catch (e) {}
         // Pre-fill saved server IP in manual mode
-        const savedServer = localStorage.getItem('phonecam-server');
+        const savedServer = localStorage.getItem('lensvia-server');
         const serverInput = document.getElementById('server-input');
         if (savedServer && serverInput) {
             serverInput.value = savedServer.replace(/^https?:\/\//, '').replace(/\/+$/, '');
@@ -178,9 +190,16 @@ facingMode: 'environment', // 'user' or 'environment'
             });
         });
 
-        // Blackout toggle
-        $('#btn-blackout').addEventListener('click', toggleBlackout);
+        // Blackout toggle (botón rápido; el overlay también reactiva al tocar)
+        const bbq = $('#btn-blackout-quick');
+        if (bbq) bbq.addEventListener('click', toggleBlackout);
         $('#blackout-overlay').addEventListener('click', toggleBlackout);
+
+        // Pantalla completa con botón que cambia según el estado
+        const fsb = $('#btn-fullscreen');
+        if (fsb) fsb.addEventListener('click', toggleFullscreen);
+        document.addEventListener('fullscreenchange', syncFullscreenUI);
+        document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
 
         // iOS: getUserMedia requiere un toque del usuario para mostrar el prompt de permiso.
         // Si el intento inicial (sin gesto) se queda sin frames, el usuario toca y reintenta.
@@ -414,7 +433,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (targetHost) {
             // Connect directly to the server from the QR code (no web navigation)
             state.serverUrl = targetHost;
-            localStorage.setItem('phonecam-server', targetHost);
+            localStorage.setItem('lensvia-server', targetHost);
             connect();
             return;
         }
@@ -455,10 +474,10 @@ facingMode: 'environment', // 'user' or 'environment'
 
     function getDeviceId() {
         let id = null;
-        try { id = localStorage.getItem('phonecam-device-id'); } catch (e) { /* noop */ }
+        try { id = localStorage.getItem('lensvia-device-id'); } catch (e) { /* noop */ }
         if (!id) {
             id = 'dev-' + Math.random().toString(36).slice(2, 10);
-            try { localStorage.setItem('phonecam-device-id', id); } catch (e) { /* noop */ }
+            try { localStorage.setItem('lensvia-device-id', id); } catch (e) { /* noop */ }
         }
         return id;
     }
@@ -495,7 +514,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (manualIp) {
             serverUrl = normalize(manualIp);
         } else {
-            serverUrl = state.serverUrl || localStorage.getItem('phonecam-server') || null;
+            serverUrl = state.serverUrl || localStorage.getItem('lensvia-server') || null;
         }
 
         if (!serverUrl) {
@@ -503,7 +522,7 @@ facingMode: 'environment', // 'user' or 'environment'
             return;
         }
 
-        localStorage.setItem('phonecam-server', serverUrl);
+        localStorage.setItem('lensvia-server', serverUrl);
         state.serverUrl = serverUrl;
 
         state.roomId = room;
@@ -511,24 +530,31 @@ facingMode: 'environment', // 'user' or 'environment'
         connectBtn.disabled = true;
         try { localStorage.setItem(LAST_ROOM_KEY, room); } catch (e) { /* noop */ }
 
+        // Evita sockets duplicados si se llama dos veces seguidas
+        if (state.socket) {
+            try {
+                if (state.socket.connected) return;
+                state.socket.connect();
+                return;
+            } catch (e) {}
+        }
+
         state.socket = io(serverUrl, {
             transports: ['websocket', 'polling'],
             reconnection: true,
-            reconnectionAttempts: PHONECAM.RECONNECT.MAX_ATTEMPTS,
-            reconnectionDelay: PHONECAM.RECONNECT.BASE_DELAY
+            reconnectionAttempts: LENSVIA.RECONNECT.MAX_ATTEMPTS,
+            reconnectionDelay: LENSVIA.RECONNECT.BASE_DELAY,
+            reconnectionDelayMax: LENSVIA.RECONNECT.MAX_DELAY
         });
 
-        // Timeout: si tras 10s no conectó (ni connect ni connect_error), volver al
-        // escáner y avisar — evita quedarse en "Conectando..." para siempre.
+        // Aviso (sin patada): si tras 12s no conectó, avisa pero SIGUE
+        // reintentando solo mientras la página siga abierta.
         if (state.connectTimer) clearTimeout(state.connectTimer);
         state.connectTimer = setTimeout(() => {
             if (!state.socket || state.socket.connected) return;
-            showStatus('No se pudo conectar al servidor. Verifica la IP.', 'error');
+            showStatus('Conectando... verifica la IP, sigo reintentando', 'error');
             connectBtn.disabled = false;
-            try { state.socket.disconnect(); } catch (e) { /* noop */ }
-            returnToConnect();
-            startQRScanner();
-        }, 10000);
+        }, 12000);
 
         state.socket.on('connect', () => {
             console.log('🔌 Socket connected');
@@ -572,9 +598,31 @@ facingMode: 'environment', // 'user' or 'environment'
             updateConnectionUI('connecting');
         });
 
+        state.socket.on('reconnect_failed', () => {
+            state.reconnecting = true;
+            updateConnectionUI('connecting');
+        });
+
+        state.socket.on('reconnect_error', () => {
+            updateConnectionUI('connecting');
+        });
+
         state.socket.on('reconnect', () => {
             state.reconnecting = false;
-            state.socket.emit('join-room', { room: state.roomId, role: 'mobile' }, () => {
+            // Limpiar los peers WebRTC de la sesión anterior (quedaron "muertos" al
+            // desconectarse el socket). Recreated en initWebRTC de forma limpia.
+            for (const id of Object.keys(state.rtcs)) {
+                try { state.rtcs[id].close(); } catch (e) { /* noop */ }
+                delete state.rtcs[id];
+            }
+            state.socket.emit('join-room', { room: state.roomId, role: 'mobile' }, (res) => {
+                if (res && res.error) {
+                    // La sala ya no existe (servidor reiniciado): volver a escanear
+                    try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
+                    returnToConnect();
+                    startQRScanner();
+                    return;
+                }
                 if (state.stream) {
                     initWebRTC();
                 }
@@ -606,6 +654,56 @@ facingMode: 'environment', // 'user' or 'environment'
         setupRemoteControls();
     }
 
+    // Abre la cámara sí o sí: intenta lo pedido y solo degrada si falla.
+    async function openCameraStream(prefs) {
+        const audioPrefs = {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+        };
+        const attempts = [
+            prefs,
+            { facingMode: state.facingMode, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+            { facingMode: state.facingMode, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+            { facingMode: state.facingMode },
+            true
+        ];
+        let lastErr = null;
+        for (const video of attempts) {
+            try {
+                return await navigator.mediaDevices.getUserMedia({ video, audio: audioPrefs });
+            } catch (e) { lastErr = e; }
+        }
+        throw lastErr;
+    }
+
+    // Sincroniza estado y botones con lo que la cámara REALMENTE entregó.
+    function syncQualityUI() {
+        const track = state.stream?.getVideoTracks()[0];
+        if (!track) return;
+        const s = track.getSettings();
+        if (s.frameRate) state.currentFPS = Math.round(s.frameRate);
+        const h = s.height || 0;
+        let best = '480p', bestD = 1e9;
+        for (const k of Object.keys(LENSVIA.RESOLUTIONS)) {
+            const d = Math.abs(LENSVIA.RESOLUTIONS[k].height - h);
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        state.currentResolution = best;
+        resolutionLabel.textContent = `${s.width}x${s.height}`;
+        document.querySelectorAll('#resolution-group .toggle-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.value === best);
+        });
+        let bestFps = null, bestFpsD = 6;
+        document.querySelectorAll('#fps-group .toggle-btn').forEach(b => {
+            const d = Math.abs(parseInt(b.dataset.value) - state.currentFPS);
+            if (d < bestFpsD) { bestFpsD = d; bestFps = b.dataset.value; }
+        });
+        document.querySelectorAll('#fps-group .toggle-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.value === bestFps);
+        });
+    }
+
     // ─── Camera ─────────────────────────────────────────────
     async function startCamera() {
         // Activar la pantalla de cámara de inmediato para poder ofrecer el botón de
@@ -623,22 +721,13 @@ facingMode: 'environment', // 'user' or 'environment'
         }, 2500);
 
         try {
-            const res = PHONECAM.RESOLUTIONS[state.currentResolution];
-            const constraints = {
-                video: {
-                    facingMode: state.facingMode,
-                    width: { ideal: res.width },
-                    height: { ideal: res.height },
-                    frameRate: { ideal: state.currentFPS }
-                },
-                audio: {
-                    echoCancellation: false,
-                    noiseSuppression: false,
-                    autoGainControl: false
-                }
-            };
-
-            state.stream = await navigator.mediaDevices.getUserMedia(constraints);
+            const res = LENSVIA.RESOLUTIONS[state.currentResolution];
+            state.stream = await openCameraStream({
+                facingMode: state.facingMode,
+                width: { ideal: res.width },
+                height: { ideal: res.height },
+                frameRate: { ideal: state.currentFPS }
+            });
             localVideo.srcObject = state.stream;
             try { await localVideo.play(); } catch (e) { /* noop */ }
 
@@ -646,13 +735,20 @@ facingMode: 'environment', // 'user' or 'environment'
 
             const videoTrack = state.stream.getVideoTracks()[0];
             state.rawVideoTrack = videoTrack;
-            const settings = videoTrack.getSettings();
-            resolutionLabel.textContent = `${settings.width}x${settings.height}`;
+            syncQualityUI();
 
             setupAudioProcessing();
             initWebRTC();
 
-            if (state.beautyConfig.on) await startBeauty();
+            // La belleza nunca bloquea la entrada: si falla al arrancar,
+            // la cámara igual queda funcionando sin filtro.
+            if (state.beautyConfig.on) {
+                try {
+                    await startBeauty();
+                } catch (e) {
+                    console.warn('Beauty start failed, continuing without filter:', e);
+                }
+            }
 
         } catch (err) {
             console.error('Camera error:', err);
@@ -700,16 +796,33 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // ─── WebRTC ─────────────────────────────────────────────
-    // Multiple peers supported: one PhoneCamRTC per receiver
+    // Multiple peers supported: one LensviaRTC per receiver
     // (desktop panel + OBS browser source can be connected at once)
     function addPeer(peerId) {
         if (state.rtcs[peerId]) return;
 
-        const rtc = new PhoneCamRTC('mobile', state.socket, state.roomId, peerId);
+        const rtc = new LensviaRTC('mobile', state.socket, state.roomId, peerId);
         rtc.createPeerConnection();
 
         rtc.onConnectionStateChange = (connState) => {
             updateConnectionUI(connState);
+            if (connState === 'failed') {
+                // Renegociación completa con ese peer (topada: si la red está
+                // muerta, lo resuelve el socket-reconnect, no un bucle)
+                rtc._failTries = (rtc._failTries || 0) + 1;
+                if (rtc._failTries > 4) return;
+                setTimeout(() => {
+                    const cur = state.rtcs[peerId];
+                    if (!cur || cur !== rtc) return;
+                    try {
+                        const st = cur.peerConnection && cur.peerConnection.connectionState;
+                        if (st !== 'failed' && st !== 'closed') return;
+                    } catch (e) { return; }
+                    if (!state.socket || !state.socket.connected || !state.stream) return;
+                    removePeer(peerId);
+                    addPeer(peerId);
+                }, 2500);
+            }
         };
 
         rtc.onStats = (stats) => {
@@ -773,14 +886,14 @@ facingMode: 'environment', // 'user' or 'environment'
 
         const beautyReset = state.beautyOn;
         if (beautyReset) {
-            const rawV = PhoneCamBeauty.stop();
+            const rawV = LensviaBeauty.stop();
             if (rawV && rawV.readyState !== 'ended') rawV.stop();
             state.beautyOn = false;
         }
 
         state.stream.getTracks().forEach(track => track.stop());
 
-        const res = PHONECAM.RESOLUTIONS[state.currentResolution];
+        const res = LENSVIA.RESOLUTIONS[state.currentResolution];
         try {
             state.stream = await navigator.mediaDevices.getUserMedia({
                 video: {
@@ -830,7 +943,7 @@ facingMode: 'environment', // 'user' or 'environment'
         const rawV = rawStream.getVideoTracks()[0];
         if (!rawV) return;
         const cfg = state.beautyConfig;
-        const track = await PhoneCamBeauty.start({
+        const track = await LensviaBeauty.start({
             rawStream: rawStream,
             fps: Math.min(60, state.currentFPS),
             vendorBase: 'vendor/mediapipe/',
@@ -855,7 +968,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (!state.beautyOn) return;
         const processedStream = state.stream;
         const audioTracks = processedStream ? processedStream.getAudioTracks() : [];
-        const rawV = PhoneCamBeauty.stop();
+        const rawV = LensviaBeauty.stop();
         state.rawVideoTrack = rawV || state.rawVideoTrack;
         state.beautyOn = false;
         state.stream = new MediaStream([...(rawV ? [rawV] : []), ...audioTracks]);
@@ -872,7 +985,7 @@ facingMode: 'environment', // 'user' or 'environment'
         } else if (!cfg.on && state.beautyOn) {
             stopBeauty();
         } else if (state.beautyOn) {
-            PhoneCamBeauty.configure(state.beautyConfig);
+            LensviaBeauty.configure(state.beautyConfig);
         }
     }
 
@@ -957,21 +1070,33 @@ facingMode: 'environment', // 'user' or 'environment'
 
     async function changeResolution(preset) {
         state.currentResolution = preset;
-        const res = PHONECAM.RESOLUTIONS[preset];
+        const res = LENSVIA.RESOLUTIONS[preset];
 
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
-        if (!track) return;
-
-        try {
-            await track.applyConstraints({
-                width: { ideal: res.width },
-                height: { ideal: res.height }
-            });
+        if (track) {
+            // ideal: estable en todos los teléfonos (exact peleaba con el
+            // sensor: congelaba y reportaba rarezas como 2714x1526).
+            // El ahorro real viene del tope de bitrate de abajo.
+            try {
+                await track.applyConstraints({
+                    width: { ideal: res.width },
+                    height: { ideal: res.height }
+                });
+            } catch (e) {
+                console.warn('Resolution change error:', e);
+            }
 
             const settings = track.getSettings();
             resolutionLabel.textContent = `${settings.width}x${settings.height}`;
-        } catch (e) {
-            console.warn('Resolution change error:', e);
+        }
+
+        // El tope de bitrate SÍ cambia con la resolución (antes quedaba fijo).
+        const cap = (LENSVIA.BITRATE_BY_RES && LENSVIA.BITRATE_BY_RES[preset])
+            || LENSVIA.BITRATE.high * 1000;
+        for (const id of Object.keys(state.rtcs)) {
+            try {
+                await state.rtcs[id].setVideoLimits({ maxBitrate: cap, maxFramerate: state.currentFPS });
+            } catch (e) {}
         }
 
         if (state.socket) {
@@ -983,14 +1108,30 @@ facingMode: 'environment', // 'user' or 'environment'
         state.currentFPS = fps;
 
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
-        if (!track) return;
+        if (track) {
+            try {
+                await track.applyConstraints({
+                    frameRate: { ideal: fps }
+                });
+            } catch (e) {
+                console.warn('FPS change error:', e);
+            }
+        }
 
-        try {
-            await track.applyConstraints({
-                frameRate: { ideal: fps }
-            });
-        } catch (e) {
-            console.warn('FPS change error:', e);
+        for (const id of Object.keys(state.rtcs)) {
+            try {
+                await state.rtcs[id].setVideoLimits({ maxFramerate: fps });
+            } catch (e) {}
+        }
+
+        // La belleza fija su ritmo al arrancar: reiniciarla para que tome los fps
+        if (state.stream && state.beautyOn) {
+            try {
+                stopBeauty();
+                await startBeauty();
+            } catch (e) {
+                console.warn('Beauty restart error:', e);
+            }
         }
 
         if (state.socket) {
@@ -1000,7 +1141,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     function applyFilter(filterName) {
         state.currentFilter = filterName;
-        const filterDef = PHONECAM.FILTERS[filterName];
+        const filterDef = LENSVIA.FILTERS[filterName];
         if (filterDef) {
             localVideo.style.filter = filterDef.css === 'none' ? '' : filterDef.css;
         }
@@ -1012,7 +1153,7 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     function applyVideoFilters() {
-        const filterDef = PHONECAM.FILTERS[state.currentFilter] || PHONECAM.FILTERS.none;
+        const filterDef = LENSVIA.FILTERS[state.currentFilter] || LENSVIA.FILTERS.none;
         let cssFilter = filterDef.css === 'none' ? '' : filterDef.css;
 
         const adjustments = [];
@@ -1047,22 +1188,59 @@ facingMode: 'environment', // 'user' or 'environment'
     function toggleBlackout() {
         state.blackout = !state.blackout;
         const overlay = $('#blackout-overlay');
-        const btn = $('#btn-blackout');
+        const btn = $('#btn-blackout-quick');
         if (state.blackout) {
             overlay.style.display = 'flex';
-            btn.classList.add('active');
-            btn.textContent = '☀️ Reactivar pantalla';
+            if (btn) {
+                btn.classList.add('active');
+                btn.querySelector('span').textContent = '☀️';
+                btn.querySelector('small').textContent = 'Ver';
+            }
             if (navigator.wakeLock) {
                 navigator.wakeLock.request('screen').catch(() => {});
             }
         } else {
             overlay.style.display = 'none';
-            btn.classList.remove('active');
-            btn.textContent = '🌙 Pantalla negra (sigue transmitiendo)';
+            if (btn) {
+                btn.classList.remove('active');
+                btn.querySelector('span').textContent = '🌙';
+                btn.querySelector('small').textContent = 'Negra';
+            }
         }
         if (state.socket) {
             state.socket.emit('camera-status', { blackout: state.blackout });
         }
+    }
+
+    function toggleFullscreen() {
+        const doc = document;
+        const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement;
+        if (fsEl) {
+            const exit = doc.exitFullscreen || doc.webkitExitFullscreen;
+            if (exit) exit.call(doc);
+        } else {
+            const el = doc.documentElement;
+            const req = el.requestFullscreen || el.webkitRequestFullscreen;
+            if (!req) {
+                showStatus('Tu navegador no permite pantalla completa', 'error');
+                return;
+            }
+            try {
+                const p = req.call(el);
+                if (p && p.catch) p.catch(() => showStatus('No se pudo activar pantalla completa', 'error'));
+            } catch (e) {
+                showStatus('No se pudo activar pantalla completa', 'error');
+            }
+        }
+    }
+
+    function syncFullscreenUI() {
+        const on = !!(document.fullscreenElement || document.webkitFullscreenElement);
+        const btn = $('#btn-fullscreen');
+        if (btn) btn.classList.toggle('active', on);
+        const ico = $('#fullscreen-icon');
+        if (ico) ico.textContent = on ? '🗗' : '⛶';
+        if (btn) btn.querySelector('small').textContent = on ? 'Salir' : 'Pantalla';
     }
 
     async function applyZoom() {
@@ -1238,7 +1416,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
         Object.values(state.rtcs).forEach(rtc => rtc.close());
         if (state.socket) state.socket.disconnect();
-        if (state.beautyOn) { try { PhoneCamBeauty.stop(); } catch (e) { /* noop */ } state.beautyOn = false; }
+        if (state.beautyOn) { try { LensviaBeauty.stop(); } catch (e) { /* noop */ } state.beautyOn = false; }
         if (state.rawVideoTrack) { try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ } state.rawVideoTrack = null; }
         if (state.stream) state.stream.getTracks().forEach(t => t.stop());
         if (state.audioContext) state.audioContext.close();
@@ -1279,6 +1457,16 @@ facingMode: 'environment', // 'user' or 'environment'
                     startCamera();
                 }
             }
+            // Al volver a la página, reanuda el socket si se había caído
+            // para reconectar solo sin tocar nada.
+            if (state.roomId && state.socket && !state.socket.connected) {
+                try { state.socket.connect(); } catch (e) {}
+            }
+        }
+    });
+    window.addEventListener('online', () => {
+        if (state.roomId && state.socket && !state.socket.connected) {
+            try { state.socket.connect(); } catch (e) {}
         }
     });
 

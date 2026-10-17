@@ -1,8 +1,8 @@
 @echo off
-title PhoneCam Pro Desktop
+title Lensvia Desktop
 cd /d "%~dp0"
 echo ===================================================
-echo             PhoneCam Pro - Desktop App
+echo             Lensvia - Desktop App
 echo ===================================================
 echo Iniciando aplicacion de escritorio...
 if exist "node_modules\electron\dist\electron.exe" (

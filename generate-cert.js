@@ -17,8 +17,8 @@ if (!fs.existsSync(certDir)) {
 console.log('🔐 Generating self-signed SSL certificates...');
 
 const attrs = [
-    { name: 'commonName', value: 'PhoneCam Pro' },
-    { name: 'organizationName', value: 'PhoneCam Pro' }
+    { name: 'commonName', value: 'Lensvia' },
+    { name: 'organizationName', value: 'Lensvia' }
 ];
 
 const opts = {

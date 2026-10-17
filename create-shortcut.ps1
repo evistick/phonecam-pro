@@ -7,7 +7,7 @@ $iconPng = Join-Path $assetsDir "icon.png"
 $iconIco = Join-Path $assetsDir "icon.ico"
 $electronExe = Join-Path $projectDir "node_modules\electron\dist\electron.exe"
 $desktopDir = [Environment]::GetFolderPath('Desktop')
-$shortcutPath = Join-Path $desktopDir "PhoneCam Pro.lnk"
+$shortcutPath = Join-Path $desktopDir "Lensvia.lnk"
 
 # 1. Convert Image to PNG and ICO
 if (Test-Path $iconJpg) {
@@ -39,11 +39,11 @@ if (Test-Path $electronExe) {
     $shortcut.Arguments = "`"$projectDir`""
 } else {
     $shortcut.TargetPath = "wscript.exe"
-    $shortcut.Arguments = "`"$projectDir\PhoneCam-Pro.vbs`""
+    $shortcut.Arguments = "`"$projectDir\Lensvia.vbs`""
 }
 
 $shortcut.WorkingDirectory = $projectDir
-$shortcut.Description = "PhoneCam Pro - Webcam HD"
+$shortcut.Description = "Lensvia - Webcam HD"
 
 if (Test-Path $iconIco) {
     $shortcut.IconLocation = "$iconIco,0"

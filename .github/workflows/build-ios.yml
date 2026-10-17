@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ipa:
-    name: Build PhoneCam Pro IPA
+    name: Build Lensvia IPA
     runs-on: macos-14
     permissions:
       contents: write
@@ -35,7 +35,7 @@ jobs:
             -project ios/App/App.xcodeproj \
             -scheme App \
             -configuration Release \
-            -archivePath build/PhoneCamPro.xcarchive \
+            -archivePath build/Lensvia.xcarchive \
             -destination 'generic/platform=iOS' \
             archive \
             CODE_SIGNING_ALLOWED=NO \
@@ -45,15 +45,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/ipa/Payload
-          cp -R "build/PhoneCamPro.xcarchive/Products/Applications/App.app" build/ipa/Payload/PhoneCamPro.app
+          cp -R "build/Lensvia.xcarchive/Products/Applications/App.app" build/ipa/Payload/Lensvia.app
           cd build/ipa
-          zip -r ../PhoneCamPro-unsigned.ipa Payload
+          zip -r ../Lensvia-unsigned.ipa Payload
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PhoneCamPro-ipa
-          path: build/PhoneCamPro-unsigned.ipa
+          name: Lensvia-ipa
+          path: build/Lensvia-unsigned.ipa
           if-no-files-found: error
 
       - name: Publish IPA as stable release asset
@@ -62,11 +62,11 @@ jobs:
         run: |
           set -euo pipefail
           gh release delete test-build --yes 2>/dev/null || true
-          gh release create test-build build/PhoneCamPro-unsigned.ipa \
-            --title "PhoneCam Pro - build de prueba" \
+          gh release create test-build build/Lensvia-unsigned.ipa \
+            --title "Lensvia - build de prueba" \
             --notes "IPA sin firmar para sideload (Sideloadly / AltStore / SideStore). Instalar no requiere Mac." \
             2>&1 || true
 
       - name: Summary
         run: |
-          echo "::notice::App built! Download the PhoneCamPro-ipa artifact and sideload it with Sideloadly or AltStore using your Apple ID."
+          echo "::notice::App built! Download the Lensvia-ipa artifact and sideload it with Sideloadly or AltStore using your Apple ID."

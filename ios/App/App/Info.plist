@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>PhoneCam Pro</string>
+        <string>Lensvia</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -67,11 +67,11 @@
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>PhoneCam Pro usa la camara para transmitir video en HD a tu PC.</string>
+	<string>Lensvia usa la camara para transmitir video en HD a tu PC.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>PhoneCam Pro usa el microfono para transmitir audio en directo.</string>
+	<string>Lensvia usa el microfono para transmitir audio en directo.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>PhoneCam Pro se conecta a tu PC en la red local para transmitir la camara.</string>
+	<string>Lensvia se conecta a tu PC en la red local para transmitir la camara.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

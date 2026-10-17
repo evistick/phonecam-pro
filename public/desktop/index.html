@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PhoneCam Pro — Panel de Control</title>
-    <meta name="description" content="PhoneCam Pro - Convierte tu teléfono en una webcam profesional HD">
+    <title>Lensvia — Panel de Control</title>
+    <meta name="description" content="Lensvia - Convierte tu teléfono en una webcam profesional HD">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
@@ -15,7 +15,7 @@
         <header id="header">
             <div class="header-title">
                 <span class="logo-icon">📸</span>
-                <span class="logo-text">PhoneCam <span class="pro">Pro</span></span>
+                <span class="logo-text">Lensvia</span>
             </div>
             <div class="header-right">
                 <div id="connection-badge" class="badge disconnected">
@@ -45,8 +45,7 @@
                 <!-- Connection / QR Screen -->
                 <div id="connect-panel" class="panel-card win">
                     <div class="window-bar"><span class="win-title">📡 Conectar teléfono</span></div>
-                    <div class="connect-content">
-                        <div class="connect-icon">📸</div>
+                    <div class="connect-content clean">
                         <h2>Conecta tu teléfono</h2>
                         <p class="connect-desc">Escanea el QR con tu teléfono para empezar</p>
 
@@ -61,29 +60,33 @@
                             </button>
                         </div>
 
-                        <div id="mode-title" class="mode-title">Escanea con la App de PhoneCam</div>
+                        <div id="mode-title" class="mode-title">Escanea con la App de Lensvia</div>
 
-                        <div id="qr-container">
-                            <div id="qr-loading" class="qr-placeholder">
-                                <div class="spinner"></div>
-                                <span>Generando código...</span>
+                        <div class="connect-row">
+                            <div id="qr-container">
+                                <div id="qr-loading" class="qr-placeholder">
+                                    <div class="spinner"></div>
+                                    <span>Generando código...</span>
+                                </div>
+                                <img id="qr-image" alt="Código QR" style="display:none;">
                             </div>
-                            <img id="qr-image" alt="Código QR" style="display:none;">
+                            <div class="connect-side">
+                                <div class="connect-info">
+                                    <div class="room-code-display">
+                                        <span class="room-label">Código de sala</span>
+                                        <span id="room-code" class="room-code">------</span>
+                                        <button id="btn-copy-code" class="copy-btn" title="Copiar código">📋</button>
+                                    </div>
+                                    <div class="connect-divider"></div>
+                                    <div class="connect-url">
+                                        <span class="url-label">Dirección móvil</span>
+                                        <span id="mobile-url" class="url-text">---</span>
+                                        <button id="btn-copy-url" class="copy-btn" title="Copiar dirección">📋</button>
+                                    </div>
+                                </div>
+                                <button id="btn-new-room" class="btn-secondary btn-block">Generar nuevo código</button>
+                            </div>
                         </div>
-
-                        <div class="room-code-display">
-                            <span class="room-label">Código de sala</span>
-                            <span id="room-code" class="room-code">------</span>
-                            <button id="btn-copy-code" class="copy-btn" title="Copiar código">📋</button>
-                        </div>
-
-                        <div class="connect-url">
-                            <span class="url-label">Dirección móvil</span>
-                            <span id="mobile-url" class="url-text">---</span>
-                            <button id="btn-copy-url" class="copy-btn" title="Copiar dirección">📋</button>
-                        </div>
-
-                        <button id="btn-new-room" class="btn-secondary">🔄 Generar nuevo código</button>
                     </div>
                     <div class="win-resizer"></div>
                 </div>
@@ -155,26 +158,38 @@
                 <!-- Audio / Sound Visualizer -->
                 <div class="ctrl-panel win" id="audio-panel">
                     <div class="ctrl-header">
-                        <h3>🎧 Audio del teléfono</h3>
+                        <h3>🎧 Audio</h3>
                         <span class="audio-badge" id="audio-badge">Sin señal</span>
                     </div>
                     <div class="ctrl-body">
                         <canvas id="audio-canvas" class="audio-canvas" width="300" height="90"></canvas>
+                        <div class="vu-meter-wrap">
+                            <div class="vu-meter-top">
+                                <span class="vu-label">Ganancia</span>
+                                <span id="audio-db" class="vu-db">-∞ dB</span>
+                                <span id="audio-clip" class="vu-clip">CLIP</span>
+                            </div>
+                            <div id="vu-meter" class="vu-meter">
+                                <div id="vu-fill" class="vu-fill"></div>
+                                <div id="vu-peak" class="vu-peak"></div>
+                            </div>
+                            <div class="vu-scale">
+                                <span>-60</span><span>-30</span><span>-18</span><span>-9</span><span>-3</span><span>0dB</span>
+                            </div>
+                        </div>
                         <div class="audio-meta">
                             <span>Nivel: <b id="audio-level">--</b></span>
                             <span>Pico: <b id="audio-peak">--</b></span>
                         </div>
-                        <div class="ctrl-buttons-row">
-                            <button id="btn-audio-enable" class="ctrl-action-btn">
-                                <span>📊</span> Visualizador
-                            </button>
-                            <button id="btn-audio-mute" class="ctrl-action-btn active">
-                                <span>🔊</span> Sonido
-                            </button>
+                        <div class="ctrl-group">
+                            <label>Micrófono</label>
+                            <select id="d-audio-source" class="ctrl-select">
+                                <option value="phone">📱 Teléfono</option>
+                            </select>
                         </div>
                         <div class="ctrl-group">
-                            <label>Sensibilidad <span id="audio-sens-val">50%</span></label>
-                            <input type="range" id="audio-sens" min="0" max="100" value="50">
+                            <label>Volumen <span id="audio-sens-val">0%</span></label>
+                            <input type="range" id="audio-sens" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
                     </div>
                     <div class="win-resizer"></div>
@@ -222,15 +237,15 @@
                         <h3>📱 Control de Cámara</h3>
                     </div>
                     <div class="ctrl-body">
-                        <div class="ctrl-buttons-row">
-                            <button id="d-btn-switch" class="ctrl-action-btn" title="Cambiar cámara">
-                                <span>🔄</span> Cambiar
+                        <div class="ctrl-buttons-row cam-row">
+                            <button id="d-btn-switch" class="cam-icon-btn" title="Cambiar cámara" aria-label="Cambiar cámara">
+                                <span>🔄</span>
                             </button>
-                            <button id="d-btn-flash" class="ctrl-action-btn" title="Flash">
-                                <span>⚡</span> Flash
+                            <button id="d-btn-flash" class="cam-icon-btn" title="Flash" aria-label="Flash">
+                                <span>⚡</span>
                             </button>
-                            <button id="d-btn-mic" class="ctrl-action-btn active" title="Micrófono">
-                                <span>🎤</span> Mic
+                            <button id="d-btn-mic" class="cam-icon-btn active" title="Micrófono" aria-label="Micrófono">
+                                <span>🎤</span>
                             </button>
                         </div>
 
@@ -292,20 +307,20 @@
 
                         <!-- Brightness -->
                         <div class="ctrl-group">
-                            <label>Brillo <span id="d-brightness-val">100%</span></label>
-                            <input type="range" id="d-brightness" min="50" max="200" value="100">
+                            <label>Brillo <span id="d-brightness-val">0%</span></label>
+                            <input type="range" id="d-brightness" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
 
                         <!-- Contrast -->
                         <div class="ctrl-group">
-                            <label>Contraste <span id="d-contrast-val">100%</span></label>
-                            <input type="range" id="d-contrast" min="50" max="200" value="100">
+                            <label>Contraste <span id="d-contrast-val">0%</span></label>
+                            <input type="range" id="d-contrast" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
 
                         <!-- Saturation -->
                         <div class="ctrl-group">
-                            <label>Saturación <span id="d-saturation-val">100%</span></label>
-                            <input type="range" id="d-saturation" min="0" max="300" value="100">
+                            <label>Saturación <span id="d-saturation-val">0%</span></label>
+                            <input type="range" id="d-saturation" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
                     </div>
                     <div class="win-resizer"></div>
@@ -318,31 +333,30 @@
                     </div>
                     <div class="ctrl-body">
                         <!-- On/off -->
-                        <div class="ctrl-group">
-                            <label>Filtro de belleza</label>
-                            <label class="switch-row">
-                                <input type="checkbox" id="d-beauty-check" checked>
-                                <span class="switch-track"><span class="switch-thumb"></span></span>
-                                <span class="switch-label" id="d-beauty-label">Activado</span>
-                            </label>
+                        <div class="ctrl-buttons-row cam-row">
+                            <button id="d-beauty-toggle" class="cam-icon-btn beauty-btn active" title="Filtro de belleza" aria-label="Filtro de belleza">
+                                <span>✨</span>
+                            </button>
                         </div>
 
-                        <!-- Skin smoothing -->
-                        <div class="ctrl-group">
-                            <label>Suavizar piel <span id="d-smooth-val">65%</span></label>
-                            <input type="range" id="d-smooth" min="0" max="100" value="65">
-                        </div>
+                        <div class="beauty-sliders">
+                            <!-- Skin smoothing -->
+                            <div class="ctrl-group">
+                                <label>Suavizar piel <span id="d-smooth-val">65%</span></label>
+                                <input type="range" id="d-smooth" class="pill" data-neutral="0" min="0" max="100" value="65">
+                            </div>
 
-                        <!-- Skin brightening -->
-                        <div class="ctrl-group">
-                            <label>Blanquear piel <span id="d-glow-val">35%</span></label>
-                            <input type="range" id="d-glow" min="0" max="100" value="35">
-                        </div>
+                            <!-- Skin brightening -->
+                            <div class="ctrl-group">
+                                <label>Blanquear piel <span id="d-glow-val">35%</span></label>
+                                <input type="range" id="d-glow" class="pill" data-neutral="0" min="0" max="100" value="35">
+                            </div>
 
-                        <!-- Skin sharpness (fine detail) -->
-                        <div class="ctrl-group">
-                            <label>Nitidez <span id="d-sharp-val">40%</span></label>
-                            <input type="range" id="d-sharp" min="0" max="100" value="40">
+                            <!-- Skin sharpness (fine detail) -->
+                            <div class="ctrl-group">
+                                <label>Nitidez <span id="d-sharp-val">40%</span></label>
+                                <input type="range" id="d-sharp" class="pill" data-neutral="0" min="0" max="100" value="40">
+                            </div>
                         </div>
                     </div>
                     <div class="win-resizer"></div>
@@ -381,11 +395,11 @@
                         <h3>🎥 Cámara Virtual</h3>
                     </div>
                     <div class="ctrl-body">
-                        <p class="obs-desc">Tu teléfono aparece como <strong>"PhoneCam Pro"</strong> en Teams, Zoom y Meet.</p>
+                        <p class="obs-desc">Tu teléfono aparece como <strong>"Lensvia"</strong> en Teams, Zoom y Meet.</p>
                         <button id="btn-vcam" class="btn-primary obs-virtual-btn">
                             🎥 Activar cámara virtual
                         </button>
-                        <div id="vcam-status" class="obs-status">Selecciona "PhoneCam Pro" en tu app de videollamada.</div>
+                        <div id="vcam-status" class="obs-status">Selecciona "Lensvia" en tu app de videollamada.</div>
                     </div>
                     <div class="win-resizer"></div>
                 </div>

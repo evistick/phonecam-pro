@@ -1,5 +1,5 @@
 {
-  "name": "phonecam-pro",
+  "name": "lensvia",
   "version": "1.0.0",
   "description": "Turn your phone into a professional HD webcam for your PC",
   "main": "main.js",
@@ -20,7 +20,7 @@
     "streaming",
     "obs"
   ],
-  "author": "PhoneCam Pro",
+  "author": "Lensvia",
   "license": "MIT",
   "dependencies": {
     "express": "^4.21.0",

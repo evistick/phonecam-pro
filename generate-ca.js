@@ -48,7 +48,7 @@ function buildCert(name, keyPair, signerKey, isCA, caAttrs) {
 
     const attrs = [
         { name: 'commonName', value: name },
-        { name: 'organizationName', value: 'PhoneCam Pro' },
+        { name: 'organizationName', value: 'Lensvia' },
         { name: 'countryName', value: 'US' }
     ];
     cert.setSubject(attrs);
@@ -101,11 +101,11 @@ console.log(`   IP detectada: ${LOCAL_IP}`);
 
 // ─── 1. Create the Certificate Authority ──────────────────────
 const caKeys = createKeyPair();
-const caCert = buildCert('PhoneCam Pro Root CA', caKeys, null, true);
+const caCert = buildCert('Lensvia Root CA', caKeys, null, true);
 
 // ─── 2. Create a server certificate signed by the CA ─────────
 const serverKeys = createKeyPair();
-const serverCert = buildCert('PhoneCam Pro Server', serverKeys, caKeys.privateKey, false, caCert.subject.attributes);
+const serverCert = buildCert('Lensvia Server', serverKeys, caKeys.privateKey, false, caCert.subject.attributes);
 
 const caPem = forge.pki.certificateToPem(caCert);
 const serverPem = forge.pki.certificateToPem(serverCert);
@@ -139,15 +139,15 @@ const profile = `<?xml version="1.0" encoding="UTF-8"?>
     <array>
         <dict>
             <key>PayloadCertificateFileName</key>
-            <string>PhoneCamPro-CA.crt</string>
+            <string>Lensvia-CA.crt</string>
             <key>PayloadContent</key>
             <data>${derB64}</data>
             <key>PayloadDescription</key>
-            <string>Confia en el servidor local de PhoneCam Pro</string>
+            <string>Confia en el servidor local de Lensvia</string>
             <key>PayloadDisplayName</key>
-            <string>PhoneCam Pro Root CA</string>
+            <string>Lensvia Root CA</string>
             <key>PayloadIdentifier</key>
-            <string>com.phonecam.pro.ca</string>
+            <string>com.lensvia.app.ca</string>
             <key>PayloadType</key>
             <string>com.apple.security.root</string>
             <key>PayloadUUID</key>
@@ -157,11 +157,11 @@ const profile = `<?xml version="1.0" encoding="UTF-8"?>
         </dict>
     </array>
     <key>PayloadDescription</key>
-    <string>Certificado raiz de PhoneCam Pro para usar tu iPhone como webcam en tu red local.</string>
+    <string>Certificado raiz de Lensvia para usar tu iPhone como webcam en tu red local.</string>
     <key>PayloadDisplayName</key>
-    <string>PhoneCam Pro - Confianza de red local</string>
+    <string>Lensvia - Confianza de red local</string>
     <key>PayloadIdentifier</key>
-    <string>com.phonecam.pro.profile</string>
+    <string>com.lensvia.app.profile</string>
     <key>PayloadRemovalDisallowed</key>
     <false/>
     <key>PayloadType</key>
@@ -173,7 +173,7 @@ const profile = `<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>`;
 
-const profilePath = path.join(projectDir, 'PhoneCamPro-Trust.mobileconfig');
+const profilePath = path.join(projectDir, 'Lensvia-Trust.mobileconfig');
 fs.writeFileSync(profilePath, profile);
 console.log('✅ Perfil iOS creado:');
 console.log(`   ${profilePath}`);
@@ -183,6 +183,6 @@ console.log(`1. Abre ${profilePath} en tu iPhone`);
 console.log('   (sube el archivo a iCloud Drive, o envialo por AirDrop/WhatsApp)');
 console.log('2. Ajustes > General > Gestion de VPN y dispositivos > Instalar perfil');
 console.log('3. Ajustes > General > Informacion > Ajustes de confianza de certificados');
-console.log('   > Activa "PhoneCam Pro Root CA"');
+console.log('   > Activa "Lensvia Root CA"');
 console.log('4. Listo. La camara funcionara en Safari y en la app nativa.');
 console.log('');

@@ -18,12 +18,12 @@
     </script>
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="PhoneCam Pro">
+    <meta name="apple-mobile-web-app-title" content="Lensvia">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#000000">
     <link rel="apple-touch-icon" href="/assets/icon.png">
     <link rel="manifest" href="/manifest.json">
-    <title>PhoneCam Pro â€” CÃ¡mara</title>
+    <title>Lensvia — Cámara</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -41,8 +41,8 @@
 
             <div class="scanner-overlay">
                 <div class="scanner-header">
-                    <div class="app-badge">ðŸ“¸ PhoneCam <span class="pro">Pro</span></div>
-                    <p class="scan-hint">Apunta con tu iPhone al cÃ³digo QR de la pantalla del PC</p>
+                    <div class="app-badge">📸 Lensvia</div>
+                    <p class="scan-hint">Apunta con tu iPhone al código QR de la pantalla del PC</p>
                 </div>
 
                 <div class="viewfinder-box">
@@ -55,7 +55,7 @@
 
                 <div class="scanner-footer">
                     <button id="btn-toggle-manual" class="btn-glass">
-                        <span>âŒ¨ï¸</span> Ingresar cÃ³digo manual
+                        <span>⌨️</span> Ingresar código manual
                     </button>
                 </div>
             </div>
@@ -63,21 +63,21 @@
 
         <!-- Mode: Manual Code Input -->
         <div id="manual-container" class="connect-container" style="display:none;">
-            <div class="app-icon">ðŸ“¸</div>
-            <h1>PhoneCam <span class="pro">Pro</span></h1>
+            <div class="app-icon">📸</div>
+            <h1>Lensvia</h1>
             <p class="subtitle">Conecta tu iPhone al PC</p>
 
             <div class="input-group">
-                <label for="room-input">CÃ³digo de Sala (6 letras)</label>
+                <label for="room-input">Código de Sala (6 letras)</label>
                 <input type="text" id="room-input" placeholder="Ej: ABC123" maxlength="6" autocomplete="off" spellcheck="false">
             </div>
 
             <button id="connect-btn" class="btn-primary">
-                <span class="btn-icon">ðŸ”—</span> Conectar
+                <span class="btn-icon">🔗</span> Conectar
             </button>
 
             <button id="btn-back-scanner" class="btn-secondary-link">
-                <span>ðŸ“·</span> Volver a escanear QR
+                <span>📷</span> Volver a escanear QR
             </button>
 
             <div id="connect-status" class="status-msg"></div>
@@ -102,7 +102,7 @@
                     <span id="connection-label">Desconectado</span>
                 </div>
                 <div class="status-right">
-                    <span id="battery-icon">ðŸ”‹</span>
+                    <span id="battery-icon">🔋</span>
                     <span id="battery-level">--</span>
                     <span id="resolution-label">--</span>
                 </div>
@@ -110,7 +110,7 @@
 
             <!-- Stats Overlay -->
             <div id="stats-overlay" class="hidden">
-                <div class="stat-row"><span>ResoluciÃ³n</span><span id="stat-resolution">--</span></div>
+                <div class="stat-row"><span>Resolución</span><span id="stat-resolution">--</span></div>
                 <div class="stat-row"><span>FPS</span><span id="stat-fps">--</span></div>
                 <div class="stat-row"><span>Bitrate</span><span id="stat-bitrate">--</span></div>
                 <div class="stat-row"><span>Latencia</span><span id="stat-latency">--</span></div>
@@ -120,28 +120,36 @@
         <!-- Bottom Controls -->
         <div id="controls-bar">
             <div class="quick-actions">
-                <button id="btn-switch-camera" class="ctrl-btn" title="Cambiar cÃ¡mara">
-                    <span>ðŸ”„</span>
-                    <small>CÃ¡mara</small>
+                <button id="btn-switch-camera" class="ctrl-btn" title="Cambiar cámara">
+                    <span>🔄</span>
+                    <small>Cámara</small>
                 </button>
                 <button id="btn-flash" class="ctrl-btn" title="Flash">
-                    <span id="flash-icon">âš¡</span>
+                    <span id="flash-icon">⚡</span>
                     <small>Flash</small>
                 </button>
-                <button id="btn-mic" class="ctrl-btn active" title="MicrÃ³fono">
-                    <span id="mic-icon">ðŸŽ¤</span>
+                <button id="btn-mic" class="ctrl-btn active" title="Micrófono">
+                    <span id="mic-icon">🎤</span>
                     <small>Mic</small>
                 </button>
-                <button id="btn-stats" class="ctrl-btn" title="Estad&#237;sticas">
-                    <span>ðŸ“Š</span>
+                <button id="btn-stats" class="ctrl-btn" title="Estadísticas">
+                    <span>📊</span>
                     <small>Stats</small>
                 </button>
                 <button id="btn-quick-beauty" class="ctrl-btn" title="Belleza (act/desact)">
-                    <span>âœ¨</span>
+                    <span>✨</span>
                     <small>Belleza</small>
                 </button>
+                <button id="btn-fullscreen" class="ctrl-btn" title="Pantalla completa">
+                    <span id="fullscreen-icon">⛶</span>
+                    <small>Pantalla</small>
+                </button>
+                <button id="btn-blackout-quick" class="ctrl-btn" title="Pantalla negra (sigue transmitiendo)">
+                    <span>🌙</span>
+                    <small>Negra</small>
+                </button>
                 <button id="btn-settings" class="ctrl-btn" title="Ajustes">
-                    <span>âš™ï¸</span>
+                    <span>⚙️</span>
                     <small>Ajustes</small>
                 </button>
             </div>
@@ -153,13 +161,13 @@
         <!-- Settings Panel -->
         <div id="settings-panel" class="panel hidden">
             <div class="panel-header">
-                <h3>Ajustes de CÃ¡mara</h3>
-                <button id="btn-close-settings" class="close-btn">âœ•</button>
+                <h3>Ajustes de Cámara</h3>
+                <button id="btn-close-settings" class="close-btn">✕</button>
             </div>
             <div class="panel-body">
                 <!-- Resolution -->
                 <div class="setting-group">
-                    <label>ResoluciÃ³n</label>
+                    <label>Resolución</label>
                     <div class="toggle-group" id="resolution-group">
                         <button data-value="480p" class="toggle-btn">480p</button>
                         <button data-value="720p" class="toggle-btn">720p</button>
@@ -210,7 +218,7 @@
 
                 <!-- Exposure -->
                 <div class="setting-group" id="exposure-group" style="display:none;">
-                    <label>ExposiciÃ³n: <span id="exposure-value">0</span></label>
+                    <label>Exposición: <span id="exposure-value">0</span></label>
                     <input type="range" id="exposure-slider" min="-3" max="3" step="0.1" value="0">
                 </div>
 
@@ -228,13 +236,13 @@
 
                 <!-- Saturation -->
                 <div class="setting-group">
-                    <label>SaturaciÃ³n: <span id="saturation-value">100%</span></label>
+                    <label>Saturación: <span id="saturation-value">100%</span></label>
                     <input type="range" id="saturation-slider" min="0" max="300" step="1" value="100">
                 </div>
 
                 <!-- Orientation (Camo-style lock) -->
                 <div class="setting-group">
-                    <label>OrientaciÃ³n</label>
+                    <label>Orientación</label>
                     <div class="toggle-group" id="orientation-group">
                         <button data-value="auto" class="toggle-btn active">Auto</button>
                         <button data-value="portrait" class="toggle-btn">Vertical</button>
@@ -246,11 +254,6 @@
                 <div class="setting-group">
                     <label>Ganancia Mic: <span id="gain-value">100%</span></label>
                     <input type="range" id="gain-slider" min="0" max="300" step="1" value="100">
-                </div>
-
-                <!-- Black screen mode -->
-                <div class="setting-group">
-                    <button id="btn-blackout" class="btn-danger">ðŸŒ™ Pantalla negra (sigue transmitiendo)</button>
                 </div>
 
                 <!-- Disconnect -->

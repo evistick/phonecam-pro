@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.phonecam.pro',
-  appName: 'PhoneCam Pro',
+  appId: 'com.lensvia.app',
+  appName: 'Lensvia',
   webDir: 'public/native',
   backgroundColor: '#000000',
   ios: {

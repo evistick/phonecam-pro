@@ -1,9 +1,9 @@
 /**
- * webrtc.js — Shared WebRTC module for PhoneCam Pro
+ * webrtc.js — Shared WebRTC module for Lensvia
  * Handles peer connection setup, ICE negotiation, and stream management
  */
 
-class PhoneCamRTC {
+class LensviaRTC {
     constructor(role, socket, roomId, peerId) {
         this.role = role; // 'mobile' or 'desktop'
         this.socket = socket;
@@ -28,8 +28,8 @@ class PhoneCamRTC {
      */
     createPeerConnection() {
         const config = {
-            iceServers: PHONECAM.ICE_SERVERS,
-            iceCandidatePoolSize: 10
+            iceServers: LENSVIA.ICE_SERVERS,
+            iceCandidatePoolSize: 4
         };
 
         this.peerConnection = new RTCPeerConnection(config);
@@ -37,7 +37,7 @@ class PhoneCamRTC {
         // Handle ICE candidates
         this.peerConnection.onicecandidate = (event) => {
             if (event.candidate) {
-                this.socket.emit(PHONECAM.EVENTS.ICE_CANDIDATE, {
+                this.socket.emit(LENSVIA.EVENTS.ICE_CANDIDATE, {
                     room: this.roomId,
                     candidate: event.candidate,
                     to: this.peerId || this.remotePeerId || undefined
@@ -67,6 +67,11 @@ class PhoneCamRTC {
                 this.startStatsMonitor();
             } else if (state === 'disconnected' || state === 'failed') {
                 this.stopStatsMonitor();
+                if (state === 'failed') {
+                    // Rejuntar ICE por si solo fue un bache; la app además
+                    // renegocia completo (ver onConnectionStateChange).
+                    try { this.peerConnection.restartIce(); } catch (e) {}
+                }
             }
         };
 
@@ -135,7 +140,7 @@ class PhoneCamRTC {
      */
     setupSignaling() {
         // Receive offer
-        this.socket.on(PHONECAM.EVENTS.OFFER, async (data) => {
+        this.socket.on(LENSVIA.EVENTS.OFFER, async (data) => {
             // Only handle offers addressed to us (multi-receiver support)
             if (this.peerId && data.from !== this.peerId) return;
             if (data.to && data.to !== this.socket.id) return;
@@ -146,7 +151,7 @@ class PhoneCamRTC {
                 );
                 const answer = await this.peerConnection.createAnswer();
                 await this.peerConnection.setLocalDescription(answer);
-                this.socket.emit(PHONECAM.EVENTS.ANSWER, {
+                this.socket.emit(LENSVIA.EVENTS.ANSWER, {
                     room: this.roomId,
                     sdp: answer,
                     to: data.from
@@ -157,7 +162,7 @@ class PhoneCamRTC {
         });
 
         // Receive answer
-        this.socket.on(PHONECAM.EVENTS.ANSWER, async (data) => {
+        this.socket.on(LENSVIA.EVENTS.ANSWER, async (data) => {
             if (this.peerId && data.from !== this.peerId) return;
             if (data.to && data.to !== this.socket.id) return;
             try {
@@ -170,7 +175,7 @@ class PhoneCamRTC {
         });
 
         // Receive ICE candidate
-        this.socket.on(PHONECAM.EVENTS.ICE_CANDIDATE, async (data) => {
+        this.socket.on(LENSVIA.EVENTS.ICE_CANDIDATE, async (data) => {
             if (this.peerId && data.from !== this.peerId) return;
             if (data.to && data.to !== this.socket.id) return;
             try {
@@ -195,14 +200,18 @@ class PhoneCamRTC {
             this.peerConnection.addTrack(track, stream);
         });
 
-        // Set encoding parameters for high quality
+        // Set encoding parameters for high quality, priorizando fluidez:
+        // si la red se satura, baja resolución antes que cuadros.
         const senders = this.peerConnection.getSenders();
         for (const sender of senders) {
             if (sender.track && sender.track.kind === 'video') {
                 const params = sender.getParameters();
                 if (!params.encodings) params.encodings = [{}];
-                params.encodings[0].maxBitrate = PHONECAM.BITRATE.ultra * 1000;
+                params.encodings[0].maxBitrate = LENSVIA.BITRATE.ultra * 1000;
                 params.encodings[0].maxFramerate = 60;
+                try {
+                    params.encodings[0].degradationPreference = 'maintain-framerate';
+                } catch (e) {}
                 await sender.setParameters(params);
             }
         }
@@ -213,11 +222,29 @@ class PhoneCamRTC {
         });
         await this.peerConnection.setLocalDescription(offer);
 
-        this.socket.emit(PHONECAM.EVENTS.OFFER, {
+        this.socket.emit(LENSVIA.EVENTS.OFFER, {
             room: this.roomId,
             sdp: offer,
             to: this.peerId || undefined
         });
+    }
+
+    /**
+     * Update live encoding limits (bitrate / framerate caps)
+     */
+    async setVideoLimits({ maxBitrate, maxFramerate } = {}) {
+        if (!this.peerConnection) return;
+        for (const sender of this.peerConnection.getSenders()) {
+            if (sender.track && sender.track.kind === 'video') {
+                try {
+                    const params = sender.getParameters();
+                    if (!params.encodings) params.encodings = [{}];
+                    if (maxBitrate) params.encodings[0].maxBitrate = maxBitrate;
+                    if (maxFramerate) params.encodings[0].maxFramerate = maxFramerate;
+                    await sender.setParameters(params);
+                } catch (e) {}
+            }
+        }
     }
 
     /**
@@ -328,14 +355,14 @@ class PhoneCamRTC {
     close() {
         this.stopStatsMonitor();
         if (this.dataChannel) {
-            this.dataChannel.close();
+            try { this.dataChannel.close(); } catch (e) {}
         }
         if (this.peerConnection) {
-            this.peerConnection.close();
+            try { this.peerConnection.close(); } catch (e) {}
         }
-        if (this.localStream) {
-            this.localStream.getTracks().forEach(track => track.stop());
-        }
+        // OJO: jamás se detienen las pistas de localStream aquí: el stream es
+        // de la app (cámara), no de la conexión. Detenerlas dejaba la cámara
+        // en negro/congelada hasta voltear para revivirla.
         this.peerConnection = null;
         this.localStream = null;
         this.remoteStream = null;
