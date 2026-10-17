@@ -6,22 +6,19 @@ contextBridge.exposeInMainWorld('winControls', {
     toggleMaximize: () => ipcRenderer.send('win-maximize-toggle'),
     close: () => ipcRenderer.send('win-close'),
     onMaximized: (cb) => {
-        ipcRenderer.on('win-maximized-changed', (_event, maximized) => cb(maximized));
+        // Se devuelve la función para desuscribirse: antes cada llamada
+        // acumulaba un listener y en sesiones largas filtraban memoria.
+        const handler = (_event, maximized) => cb(maximized);
+        ipcRenderer.on('win-maximized-changed', handler);
+        return () => ipcRenderer.removeListener('win-maximized-changed', handler);
     }
 });
 
-// Audio de la computadora (loopback): devuelve el sourceId de pantalla
-// para capturarlo con getUserMedia desde la vista.
-// Aislado en try/catch y con require perezoso: si esto falla, los
-// controles de ventana de arriba siguen funcionando igual.
-try {
-    const { desktopCapturer } = require('electron');
-    contextBridge.exposeInMainWorld('sysAudio', {
-        getScreenSourceId: async () => {
-            const sources = await desktopCapturer.getSources({ types: ['screen'] });
-            return sources.length ? sources[0].id : null;
-        }
-    });
-} catch (err) {
-    console.error('[preload] sysAudio no disponible:', err);
-}
+// Audio de la computadora (loopback): devuelve el sourceId de pantalla para
+// capturarlo con getUserMedia desde la vista.
+// La consulta se hace en el proceso principal (main.js) y llega por IPC, en
+// lugar de usar desktopCapturer aquí: el preload corre en modo sandbox y desde
+// ahí ese módulo no está disponible.
+contextBridge.exposeInMainWorld('sysAudio', {
+    getScreenSourceId: () => ipcRenderer.invoke('sys-audio-source-id')
+});

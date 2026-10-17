@@ -15,7 +15,11 @@ const { spawn } = require('child_process');
 const QRCode = require('qrcode');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+let PORT = parseInt(process.env.PORT || 3000, 10);
+
+// Marcas de identidad: permiten saber si el puerto :3000 lo tiene Lensvia o
+// cualquier otro programa (y así no abrir la ventana contra un proceso ajeno).
+const APP_TAG = 'lensvia';
 
 // ─── Get local IP ──────────────────────────────────────────────
 // Nombres de adaptadores que casi nunca son la red local real
@@ -62,7 +66,6 @@ function getServerIP() {
 }
 
 const LOCAL_IP = bestLocalIP();
-const LOCAL_IPS = getLocalIPs().map(c => c.addr);
 
 // ─── SSL Certificates ──────────────────────────────────────────
 let server;
@@ -113,22 +116,83 @@ if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
 }
 
 // ─── Socket.IO ─────────────────────────────────────────────────
+// CORS restringido: solo se acepta el origen de esta misma máquina (la app
+// nativa no envía Origin y también se acepta). Antes era '*', que permitía que
+// cualquier web de la LAN se conectara a la señalización.
+function corsOriginAllowed(origin, cb) {
+    if (!origin) return cb(null, true);
+    let host;
+    try { host = new URL(origin).hostname; } catch (e) { return cb(null, false); }
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return cb(null, true);
+    // El teléfono entra con la IP local del PC (el QR la genera este server).
+    if (getLocalIPs().some(i => i.addr === host)) return cb(null, true);
+    cb(null, false);
+}
+
+// 20 MB: basta para un frame NV12 4K (12.4 MB). Antes eran 100 MB por mensaje,
+// lo que permitía agotar la memoria desde la LAN con pocos paquetes.
+const MAX_FRAME_BYTES = 20 * 1024 * 1024;
+
 const io = new Server(server, {
-    cors: { origin: '*' },
-    maxHttpBufferSize: 1e8 // 100MB for large frames
+    cors: { origin: corsOriginAllowed },
+    maxHttpBufferSize: MAX_FRAME_BYTES,
+    pingTimeout: 20000
 });
 
 // HTTP fallback server (for the native iPhone app: no TLS needed on LAN)
 const HTTP_PORT = parseInt(process.env.HTTP_PORT || 3001, 10);
 const httpFallbackServer = http.createServer(app);
 const ioHttp = new Server(httpFallbackServer, {
-    cors: { origin: '*' },
-    maxHttpBufferSize: 1e8
+    cors: { origin: corsOriginAllowed },
+    maxHttpBufferSize: MAX_FRAME_BYTES,
+    pingTimeout: 20000
 });
 
 // ─── Static Files ──────────────────────────────────────────────
 app.use(express.static(path.join(__dirname, 'public')));
-app.use(express.json());
+// Límite de JSON: por defecto son 100 KB, suficiente para estas rutas y evita
+// que un cliente de la LAN mande cuerpos gigantes.
+app.use(express.json({ limit: '256kb' }));
+
+// Cabeceras de seguridad básicas (antes no había ninguna).
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+});
+
+// ¿La petición viene de esta misma máquina? (no de la LAN)
+function isLoopbackReq(req) {
+    const addr = req.socket.remoteAddress || '';
+    return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+// Control de peticiones por IP: frena a quien intente repetir llamadas.
+const apiHits = new Map();
+function rateLimited(req, max, windowMs) {
+    const key = req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const rec = apiHits.get(key);
+    if (!rec || now - rec.start > windowMs) {
+        apiHits.set(key, { start: now, n: 1 });
+        if (apiHits.size > 500) apiHits.clear();
+        return false;
+    }
+    rec.n++;
+    return rec.n > max;
+}
+setInterval(() => apiHits.clear(), 60 * 1000).unref();
+
+// Las rutas que controlan la cámara o filtran información solo se atienden si
+// la petición viene del propio PC (el escritorio las llama en relative URL).
+// Desde el móvil solo se sirven páginas estáticas y la señalización.
+function localOnly(req, res, next) {
+    if (!isLoopbackReq(req)) {
+        return res.status(403).json({ error: 'Solo disponible desde el equipo donde corre Lensvia' });
+    }
+    next();
+}
 
 // ─── Routes ────────────────────────────────────────────────────
 
@@ -153,36 +217,48 @@ app.get('/obs/', (req, res) => {
 });
 
 // QR Code API
-app.get('/api/qrcode/:room', async (req, res) => {
+app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     const room = req.params.room;
+    if (rateLimited(req, 120, 60 * 1000)) {
+        return res.status(429).json({ error: 'Demasiadas peticiones' });
+    }
     // La IP se recalcula en vivo para que refleje la red actual.
     const ip = getServerIP();
+    const key = rooms.get(room) ? rooms.get(room).secret : '';
     // QR para la APP nativa del iPhone: HTTP (que la app usa sin TLS).
-    const appUrl = `http://${ip}:${HTTP_PORT}/mobile/?room=${room}`;
+    const appUrl = `http://${ip}:${HTTP_PORT}/mobile/?room=${room}&key=${encodeURIComponent(key)}`;
     // QR para el NAVEGADOR web: HTTPS (los navegadores bloquean la cámara en HTTP).
-    const webUrl = `https://${ip}:${PORT}/mobile/?room=${room}`;
+    const webUrl = `https://${ip}:${PORT}/mobile/?room=${room}&key=${encodeURIComponent(key)}`;
     try {
         const opts = { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } };
         const [appQr, webQr] = await Promise.all([
             QRCode.toDataURL(appUrl, opts),
             QRCode.toDataURL(webUrl, opts)
         ]);
-        res.json({ qr: webQr, url: webUrl, appQr, appUrl, webQr, webUrl });
+        res.json({ qr: webQr, url: webUrl, appQr, appUrl, webQr, webUrl, key });
     } catch (err) {
         res.status(500).json({ error: 'Failed to generate QR code' });
     }
 });
 
+// Solo el puerto HTTPS. Es lo único que necesita saber el móvil (para redirigir
+// de HTTP a HTTPS cuando el 3000 está ocupado). No revela IP ni datos del
+// equipo, por eso sí se puede consultar desde la red local.
+app.get('/api/port', (req, res) => {
+    res.json({ port: PORT });
+});
+
 // Server info API
-app.get('/api/info', (req, res) => {
+app.get('/api/info', localOnly, (req, res) => {
     const protocol = server instanceof https.Server ? 'https' : 'http';
     res.json({
+        app: APP_TAG,
         ip: getServerIP(),
         ips: getLocalIPs().map(c => c.addr),
         port: PORT,
         protocol,
         httpPort: HTTP_PORT,
-        version: '1.2.0'
+        version: require('./package.json').version
     });
 });
 
@@ -240,11 +316,31 @@ function stopVcam() {
     console.log('[vcam] stopped');
 }
 
-app.post('/api/virtualcam', (req, res) => {
+// Límites reales de la cámara virtual: antes solo se comprobaba que los valores
+// fueran "veraces", así que un POST con w=h=100000 pedía 15 GB de memoria al
+// proceso hijo y lo tumbaba.
+const VCAM_MIN = 16;
+const VCAM_MAX = 7680;
+const VCAM_FPS_MIN = 1;
+const VCAM_FPS_MAX = 120;
+
+function validDim(v) {
+    return Number.isInteger(v) && v >= VCAM_MIN && v <= VCAM_MAX && v % 2 === 0;
+}
+function validFps(v) {
+    return Number.isInteger(v) && v >= VCAM_FPS_MIN && v <= VCAM_FPS_MAX;
+}
+
+app.post('/api/virtualcam', localOnly, (req, res) => {
     try {
+        if (rateLimited(req, 30, 60 * 1000)) {
+            return res.status(429).json({ error: 'Demasiadas peticiones' });
+        }
         const { w, h, fps } = req.body || {};
-        if (!w || !h || !fps) {
-            return res.status(400).json({ error: 'Faltan parámetros (w, h, fps)' });
+        if (!validDim(w) || !validDim(h) || !validFps(fps)) {
+            return res.status(400).json({
+                error: `Resolución o fps no válidos (w/h: ${VCAM_MIN}-${VCAM_MAX} pares, fps: ${VCAM_FPS_MIN}-${VCAM_FPS_MAX})`
+            });
         }
         const result = startVcam(w, h, fps);
         if (!result.ok) {
@@ -256,18 +352,18 @@ app.post('/api/virtualcam', (req, res) => {
     }
 });
 
-app.post('/api/virtualcam/stop', (req, res) => {
+app.post('/api/virtualcam/stop', localOnly, (req, res) => {
     stopVcam();
     res.json({ ok: true });
 });
 
 // Virtual camera status
-app.get('/api/virtualcam/status', (req, res) => {
+app.get('/api/virtualcam/status', localOnly, (req, res) => {
     res.json({ active: vcam.active, w: vcam.w, h: vcam.h, fps: vcam.fps, device: 'Lensvia' });
 });
 
 // Room management
-app.get('/api/devices/:room', (req, res) => {
+app.get('/api/devices/:room', localOnly, (req, res) => {
     const room = rooms.get(req.params.room);
     if (!room || !room.devices) {
         return res.json({ devices: [] });
@@ -277,14 +373,43 @@ app.get('/api/devices/:room', (req, res) => {
 
 // ─── Room Management ───────────────────────────────────────────
 const rooms = new Map();
+const MAX_ROOMS = 64;
+
+// El ID de sala se genera con crypto (Math.random no es criptográfico) y sin
+// repetir caracteres: así los 6 caracteres son 6 bytes reales de entropía.
+const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function randomString(len) {
+    // Rechazo por sesgo: getRandomValues sería ideal, pero se descartan los
+    // bytes fuera de rango para que cada carácter sea uniforme.
+    const max = 256 - (256 % ROOM_ALPHABET.length);
+    let out = '';
+    while (out.length < len) {
+        const bytes = crypto.randomBytes(len);
+        for (let i = 0; i < bytes.length && out.length < len; i++) {
+            if (bytes[i] < max) out += ROOM_ALPHABET[bytes[i] % ROOM_ALPHABET.length];
+        }
+    }
+    return out;
+}
 
 function generateRoomId() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let id = '';
-    for (let i = 0; i < 6; i++) {
-        id += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
+    let id;
+    do { id = randomString(6); } while (rooms.has(id));
     return id;
+}
+
+// Secreto de sala: es lo que autoriza a entrar. Va dentro de la URL del QR,
+// así que quien tenga el QR (el teléfono) entra y un tercero en la LAN no.
+function newRoomSecret() {
+    return crypto.randomBytes(24).toString('base64url');
+}
+
+function secretMatches(room, provided) {
+    if (!room || typeof room.secret !== 'string' || typeof provided !== 'string') return false;
+    const a = Buffer.from(room.secret);
+    const b = Buffer.from(provided);
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
 }
 
 // ─── Socket.IO Events ──────────────────────────────────────────
@@ -340,9 +465,17 @@ socketServer.on('connection', (socket) => {
 
     // Create a new room
     socket.on('create-room', (callback) => {
+        // Tope de salas: evita que alguien cree infinitas en bucle (DoS lento).
+        if (rooms.size >= MAX_ROOMS) {
+            const oldest = rooms.keys().next().value;
+            if (oldest) rooms.delete(oldest);
+        }
         const roomId = generateRoomId();
+        const secret = newRoomSecret();
         rooms.set(roomId, {
             id: roomId,
+            secret,
+            ownerId: socket.id,
             desktops: [socket.id],
             mobile: null,
             devices: new Map(),
@@ -353,23 +486,38 @@ socketServer.on('connection', (socket) => {
         socket.join(roomId);
         console.log(`🏠 Room created: ${roomId} by ${socket.id}`);
         if (typeof callback === 'function') {
-            callback({ roomId, ip: getServerIP(), port: PORT });
+            // El secreto viaja en la respuesta: el escritorio lo usa al
+            // reconectar y lo mete en la URL del QR para el teléfono.
+            callback({ roomId, key: secret, ip: getServerIP(), port: PORT });
         }
     });
 
     // Join existing room
     socket.on('join-room', (data, callback) => {
         const roomId = data.room;
-        const role = data.role || 'mobile';
+        const role = data.role === 'desktop' || data.role === 'monitor' ? data.role : 'mobile';
 
-        if (!rooms.has(roomId)) {
+        const room = rooms.get(roomId);
+        if (!room) {
             if (typeof callback === 'function') {
                 callback({ error: 'Room not found' });
             }
             return;
         }
 
-        const room = rooms.get(roomId);
+        // Autorización por secreto de sala. Única excepción: el visor de OBS,
+        // que se abre en el propio PC (petición desde loopback).
+        const fromThisPc = socket.handshake.address === '127.0.0.1'
+            || socket.handshake.address === '::1'
+            || socket.handshake.address === '::ffff:127.0.0.1';
+        const isLocalMonitor = role === 'monitor' && fromThisPc;
+        if (!isLocalMonitor && !secretMatches(room, data.key)) {
+            if (typeof callback === 'function') {
+                callback({ error: 'Unauthorized', code: 'NEED_KEY' });
+            }
+            return;
+        }
+
         // Si había un borrado programado por desconexión, se cancela: volvió alguien.
         if (room.deleteTimer) {
             clearTimeout(room.deleteTimer);
@@ -377,7 +525,7 @@ socketServer.on('connection', (socket) => {
         }
         if (role === 'desktop' || role === 'monitor') {
             if (!room.desktops) room.desktops = [];
-            room.desktops.push(socket.id);
+            if (!room.desktops.includes(socket.id)) room.desktops.push(socket.id);
         }
         if (role === 'mobile') {
             room.mobile = socket.id;
@@ -444,18 +592,24 @@ socketServer.on('connection', (socket) => {
     });
 
     // WebRTC signaling: Offer
+    // IMPORTANTE: se usa `currentRoom` (la sala donde el servidor verificó que
+    // está este socket) y NO `data.room` del cliente. Con data.room, un cliente
+    // que no era miembro podía inyectar señalización en cualquier sala.
     socket.on('offer', (data) => {
-        relay(data.room, 'offer', { sdp: data.sdp, from: socket.id }, socket);
+        if (!currentRoom) return;
+        relay(currentRoom, 'offer', { sdp: data.sdp, from: socket.id }, socket);
     });
 
     // WebRTC signaling: Answer
     socket.on('answer', (data) => {
-        relay(data.room, 'answer', { sdp: data.sdp, from: socket.id }, socket);
+        if (!currentRoom) return;
+        relay(currentRoom, 'answer', { sdp: data.sdp, from: socket.id }, socket);
     });
 
     // WebRTC signaling: ICE Candidate
     socket.on('ice-candidate', (data) => {
-        relay(data.room, 'ice-candidate', { candidate: data.candidate, from: socket.id }, socket);
+        if (!currentRoom) return;
+        relay(currentRoom, 'ice-candidate', { candidate: data.candidate, from: socket.id }, socket);
     });
 
     // Camera control relay (desktop -> mobile)
@@ -522,10 +676,16 @@ socketServer.on('connection', (socket) => {
     // Disconnect
     socket.on('disconnect', () => {
         console.log(`❌ Client disconnected: ${socket.id}`);
-        // If a mobile or desktop peer leaves, the stream is gone: stop the camera
-        if (clientRole === 'mobile' || clientRole === 'desktop') {
-            stopVcam();
-        }
+        const room = currentRoom ? rooms.get(currentRoom) : null;
+        // Antes: cualquier socket con rol 'mobile' o 'desktop' apagaba la cámara
+        // virtual al desconectarse. Bastaba con que un tercero en la LAN se
+        // uniera a la sala con rol 'desktop' y saliera para apagarla.
+        // Ahora solo la apaga quien realmente sostenía la sesión:
+        //   - el escritorio dueño de la sala, si no queda otro escritorio, o
+        //   - el móvil registrado, si no queda otro móvil.
+        const isOwner = !!(room && room.ownerId === socket.id);
+        const wasMobile = !!(room && room.mobile === socket.id);
+
         if (currentRoom) {
             relay(currentRoom, 'peer-left', { role: clientRole, id: socket.id }, socket);
 
@@ -534,7 +694,6 @@ socketServer.on('connection', (socket) => {
             // teléfono reingresan a la misma sala al reconectar).
             if (clientRole === 'desktop') {
                 const roomId = currentRoom;
-                const room = rooms.get(roomId);
                 if (room && room.desktops) {
                     room.desktops = room.desktops.filter(id => id !== socket.id);
                 }
@@ -549,12 +708,10 @@ socketServer.on('connection', (socket) => {
                     }, 60000);
                 }
             } else if (clientRole === 'monitor') {
-                const room = rooms.get(currentRoom);
                 if (room && room.desktops) {
                     room.desktops = room.desktops.filter(id => id !== socket.id);
                 }
-            } else if (clientRole === 'mobile' && rooms.has(currentRoom)) {
-                const room = rooms.get(currentRoom);
+            } else if (clientRole === 'mobile' && room) {
                 room.mobile = null;
                 if (room.devices) {
                     for (const [devId, dev] of room.devices) {
@@ -563,6 +720,13 @@ socketServer.on('connection', (socket) => {
                     broadcastDevices(room, socket);
                 }
             }
+        }
+
+        if (vcam.active && room) {
+            const stillDesktop = (room.desktops || []).length > 0;
+            const stillMobile = !!room.mobile;
+            if (isOwner && !stillDesktop) stopVcam();
+            else if (wasMobile && !stillMobile) stopVcam();
         }
     });
 });
@@ -584,43 +748,96 @@ setInterval(() => {
 }, 60 * 60 * 1000);
 
 // ─── Start Server ──────────────────────────────────────────────
+function findFreePort(start) {
+    return new Promise((resolve) => {
+        const probe = require('net').createServer();
+        probe.unref();
+        probe.on('error', () => resolve(findFreePort(start + 1)));
+        probe.listen(start, '0.0.0.0', () => {
+            const p = probe.address().port;
+            probe.close(() => resolve(p));
+        });
+    });
+}
+
+function printBanner() {
+    const protocol = server instanceof https.Server ? 'https' : 'http';
+    const ver = require('./package.json').version;
+    const line = '─'.repeat(58);
+    console.log('');
+    console.log(`┌${line}┐`);
+    console.log(`  📸 Lensvia v${ver} — servidor local`);
+    console.log(`├${line}┤`);
+    console.log(`  🖥️  Desktop: ${protocol}://${LOCAL_IP}:${PORT}/desktop/`);
+    console.log(`  📱 Mobile:  ${protocol}://${LOCAL_IP}:${PORT}/mobile/`);
+    console.log(`  🎬 OBS:     ${protocol}://localhost:${PORT}/obs/`);
+    console.log(`├${line}┤`);
+    console.log(`  🌐 IP local: ${LOCAL_IP}`);
+    console.log(`  🔌 HTTPS :${PORT}   HTTP para la app iPhone: :${HTTP_PORT}`);
+    console.log(`└${line}┘`);
+    console.log('');
+}
+
 function startServer(cb) {
+    let started = false;
+
+    // El servidor HTTP de la app iPhone antes no tenía manejador de 'error':
+    // si el puerto estaba ocupado, el proceso de Electron moría de golpe.
+    httpFallbackServer.on('error', (err) => {
+        if (err && err.code === 'EADDRINUSE') {
+            console.warn(`⚠️  El puerto HTTP ${HTTP_PORT} ya está ocupado: la app iPhone no podrá conectar hasta que se libere.`);
+        } else {
+            console.error('Error del servidor HTTP auxiliar:', err && err.message);
+        }
+    });
+
     // Always listen on the HTTP fallback port for the native app
     httpFallbackServer.listen(HTTP_PORT, '0.0.0.0', () => {
         console.log(`🌐 HTTP app server listening on :${HTTP_PORT}`);
+    });
+
+    // Un 'error' sin manejador tumba el proceso: por eso es 'on' y no 'once'
+    // (con 'once' el segundo error ya no tenía a quién avisar).
+    server.on('error', async (err) => {
+        if (!err || err.code !== 'EADDRINUSE') {
+            console.error('Server error:', err && err.message);
+            return;
+        }
+        // El puerto lo tiene otro proceso. Antes la app abría la ventana contra
+        // lo que hubiera ahí; ahora busca un puerto libre y lo usa.
+        console.warn(`⚠️  El puerto ${PORT} está ocupado por otro programa. Buscando uno libre...`);
+        PORT = await findFreePort(PORT + 1);
+        console.log(`ℹ️  Lensvia usará el puerto ${PORT}`);
+        server.listen(PORT, '0.0.0.0', () => {
+            if (!started) {
+                started = true;
+                printBanner();
+                if (cb) cb();
+            }
+        });
     });
 
     if (server.listening) {
         if (cb) cb();
         return server;
     }
-    server.once('error', (err) => {
-        if (err.code === 'EADDRINUSE') {
-            console.log(`ℹ️ Puerto ${PORT} ya está en uso. Conectando...`);
-            if (cb) cb();
-        } else {
-            console.error('Server error:', err);
-        }
-    });
+
     server.listen(PORT, '0.0.0.0', () => {
-        const protocol = server instanceof https.Server ? 'https' : 'http';
-        console.log('');
-        console.log('╔══════════════════════════════════════════════════╗');
-        console.log('║          📸 Lensvia v1.0.0                       ║');
-        console.log('╠══════════════════════════════════════════════════╣');
-        console.log(`║  🖥️  Desktop: ${protocol}://${LOCAL_IP}:${PORT}/desktop/`);
-        console.log(`║  📱 Mobile:  ${protocol}://${LOCAL_IP}:${PORT}/mobile/`);
-        console.log(`║  🎬 OBS:     ${protocol}://${LOCAL_IP}:${PORT}/obs/`);
-        console.log('╠══════════════════════════════════════════════════╣');
-        console.log(`║  🌐 Local IP: ${LOCAL_IP}`);
-        console.log(`║  📡 All IPs:  ${LOCAL_IPS.join(', ')}`);
-        console.log(`║  🔌 HTTPS:   :${PORT}   HTTP (app): :${HTTP_PORT}`);
-        console.log('╚══════════════════════════════════════════════════╝');
-        console.log('');
+        if (started) return;
+        started = true;
+        printBanner();
         if (cb) cb();
     });
     return server;
 }
+
+// Un error suelto no debe cerrar la app a mitad de una transmisión.
+process.on('uncaughtException', (err) => {
+    console.error('[lensvia] error no capturado:', err && err.stack ? err.stack : err);
+});
+process.on('unhandledRejection', (err) => {
+    console.error('[lensvia] promesa rechazada sin manejar:', err);
+});
 
 if (require.main === module) {
     startServer();
@@ -630,6 +847,7 @@ module.exports = {
     startServer,
     server,
     LOCAL_IP,
+    getPort: () => PORT,
     PORT,
     getProtocol: () => (server instanceof https.Server ? 'https' : 'http')
 };

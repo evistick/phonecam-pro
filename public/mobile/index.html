@@ -5,15 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0, viewport-fit=cover">
     <script>
         // La camara en un navegador SOLO funciona sobre HTTPS. Si esta pagina se
-        // abrio por HTTP (puerto 3001, pensado para la app nativa), redirigimos
-        // automaticamente a HTTPS (puerto 3000) conservando la sala (?room=).
-        // Asi cualquier dispositivo puede usar la camara desde el navegador.
+        // abrio por HTTP (el puerto auxiliar, pensado para la app nativa),
+        // redirigimos automaticamente al puerto HTTPS conservando la sala
+        // (?room=) y su clave (?key=).
+        // El puerto HTTPS se pide al servidor (/api/info): si el 3000 esta
+        // ocupado, Lensvia arranca en otro y la redireccion debe seguirlo.
         (function () {
-            if (location.protocol === 'http:' && location.hostname) {
-                var port = 3000;
-                var target = 'https://' + location.hostname + ':' + port + location.pathname + location.search;
-                location.replace(target);
-            }
+            if (location.protocol !== 'http:' || !location.hostname) return;
+            fetch('/api/port', { cache: 'no-store' })
+                .then(function (r) { return r.json(); })
+                .then(function (info) {
+                    var port = info && info.port ? info.port : 3000;
+                    location.replace('https://' + location.hostname + ':' + port + location.pathname + location.search);
+                })
+                .catch(function () {
+                    location.replace('https://' + location.hostname + ':3000' + location.pathname + location.search);
+                });
         })();
     </script>
     <meta name="apple-mobile-web-app-capable" content="yes">

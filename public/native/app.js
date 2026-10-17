@@ -13,6 +13,7 @@
         rtcs: {}, // multi-peer: peerId -> LensviaRTC
         knownPeers: new Set(),
         roomId: null,
+        roomKey: null,
         serverUrl: null,
         stream: null,
         scannerStream: null,
@@ -90,8 +91,12 @@ facingMode: 'environment', // 'user' or 'environment'
 
         const params = new URLSearchParams(window.location.search);
         const roomFromUrl = params.get('room');
+        // Clave de acceso de la sala (viene en la URL del QR). Sin ella el
+        // servidor rechaza la entrada.
+        const keyFromUrl = params.get('key');
 
         if (roomFromUrl) {
+            if (keyFromUrl) state.roomKey = keyFromUrl;
             roomInput.value = roomFromUrl;
             state.roomId = roomFromUrl.toUpperCase();
             connect();
@@ -499,14 +504,24 @@ facingMode: 'environment', // 'user' or 'environment'
         try { return (localStorage.getItem(LAST_ROOM_KEY) || '').trim().toUpperCase(); } catch (e) { return null; }
     }
 
+    // El usuario puede teclear "CODIGO CLAVE" (o solo "CODIGO" si ya vino del QR).
+    function splitRoomAndKey(raw) {
+        const text = String(raw || '').trim();
+        const m = text.match(/^([A-Za-z0-9]{4,12})\s+(\S+)$/);
+        if (m) return { room: m[1].toUpperCase(), key: m[2] };
+        return { room: text.toUpperCase(), key: state.roomKey || '' };
+    }
+
     function connect(explicitRoom) {
         stopQRScanner();
 
-        const room = (explicitRoom || roomInput.value || state.roomId || '').trim().toUpperCase();
+        const parsed = splitRoomAndKey(explicitRoom || roomInput.value || state.roomId || '');
+        const room = parsed.room;
         if (!room) {
             showStatus('Ingresa el código de sala', 'error');
             return;
         }
+        state.roomKey = parsed.key || null;
 
         // Prefer the IP typed in manual mode; otherwise fall back to the QR/saved server.
         const manualIp = document.getElementById('server-input')?.value.trim();
@@ -560,9 +575,12 @@ facingMode: 'environment', // 'user' or 'environment'
             console.log('🔌 Socket connected');
             if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
             registerDevice();
-            state.socket.emit('join-room', { room: state.roomId, role: 'mobile' }, (response) => {
+            state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (response) => {
                 if (response.error) {
-                    showStatus('Sala no encontrada. Verifica el código.', 'error');
+                    const sinClave = response.code === 'NEED_KEY';
+                    showStatus(sinClave
+                        ? 'Código incorrecto. Escanea el QR o teclea "CÓDIGO clave".'
+                        : 'Sala no encontrada. Verifica el código.', 'error');
                     connectBtn.disabled = false;
                     // No quedarse en una pantalla de cámara negra: volver al escáner/manual
                     // y limpiar la sala guardada que ya no existe.
@@ -615,7 +633,7 @@ facingMode: 'environment', // 'user' or 'environment'
                 try { state.rtcs[id].close(); } catch (e) { /* noop */ }
                 delete state.rtcs[id];
             }
-            state.socket.emit('join-room', { room: state.roomId, role: 'mobile' }, (res) => {
+            state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (res) => {
                 if (res && res.error) {
                     // La sala ya no existe (servidor reiniciado): volver a escanear
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}

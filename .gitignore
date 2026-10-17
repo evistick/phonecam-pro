@@ -5,6 +5,8 @@ node_modules/
 dist/
 build/
 out/
+# Instaladores de electron-builder (se regeneran con npm run build)
+dist-installer/
 
 # Certificates & secrets (never commit)
 certs/*.key

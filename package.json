@@ -10,7 +10,10 @@
     "generate-cert": "node generate-cert.js",
     "generate-ca": "node generate-ca.js",
     "cap:sync": "cap sync ios",
-    "cap:open": "cap open ios"
+    "cap:open": "cap open ios",
+    "test:seguridad": "node test-seguridad-salas.js",
+    "build": "electron-builder --win --x64",
+    "build:dir": "electron-builder --win --x64 --dir"
   },
   "keywords": [
     "webcam",
@@ -22,6 +25,47 @@
   ],
   "author": "Lensvia",
   "license": "MIT",
+  "build": {
+    "appId": "com.lensvia.app",
+    "productName": "Lensvia",
+    "copyright": "Copyright (c) Lensvia",
+    "directories": {
+      "output": "dist-installer",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "server.js",
+      "package.json",
+      "public/**/*",
+      "assets/**/*",
+      "vcam-feed/vcam-feed.exe",
+      "generate-cert.js",
+      "generate-ca.js",
+      "!**/*.map"
+    ],
+    "asar": false,
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "Lensvia-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Lensvia",
+      "deleteAppDataOnUninstall": false
+    }
+  },
   "dependencies": {
     "express": "^4.21.0",
     "jsqr": "^1.4.0",
@@ -34,6 +78,8 @@
     "@capacitor/core": "^8.5.0",
     "@capacitor/ios": "^8.5.0",
     "electron": "^43.4.0",
+    "electron-builder": "^26.15.3",
+    "socket.io-client": "^4.8.4",
     "typescript": "^7.0.2"
   }
 }

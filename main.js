@@ -3,22 +3,38 @@
  * Embeds the Node.js server and provides a native Windows desktop experience
  */
 
-const { app, BrowserWindow, Menu, shell, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain, desktopCapturer } = require('electron');
 const path = require('path');
-const { startServer, PORT, getProtocol, LOCAL_IP } = require('./server');
+const { startServer, getPort, getProtocol, LOCAL_IP } = require('./server');
 
-// Prevent Windows GPU process crashes on various hardware configurations
+// Prevent Windows GPU process crashes on various hardware configurations.
+// Nota: ya NO se usa 'no-sandbox' (el sandbox del sistema queda activo) ni
+// 'ignore-certificate-errors' (solo se acepta el certificado local, abajo).
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('disable-gpu-compositing');
 app.commandLine.appendSwitch('disable-gpu-rasterization');
-app.commandLine.appendSwitch('disable-gpu-sandbox');
-app.commandLine.appendSwitch('no-sandbox');
 
-// Ignore self-signed HTTPS certificate warnings in the desktop app
-app.commandLine.appendSwitch('ignore-certificate-errors');
-app.commandLine.appendSwitch('allow-insecure-localhost', 'true');
-app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer');
+// Solo se acepta el certificado autofirmado que genera el propio Lensvia para
+// su servidor local. Antes se ignoraba el error de TODAS las URLs, lo que
+// desactiva la protección TLS también frente a sitios externos.
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
+function isLocalUrl(url) {
+    try {
+        const h = new URL(url).hostname;
+        return LOCAL_HOSTS.includes(h) || /^192\.168\./.test(h) || /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+    } catch (e) {
+        return false;
+    }
+}
+app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
+    if (isLocalUrl(url)) {
+        event.preventDefault();
+        callback(true);
+        return;
+    }
+    callback(false);
+});
 
 let mainWindow = null;
 let isAlwaysOnTop = false;
@@ -43,8 +59,14 @@ function createWindow() {
             preload: path.join(__dirname, 'preload.js'),
             nodeIntegration: false,
             contextIsolation: true,
-            webSecurity: false,
-            allowRunningInsecureContent: true
+            sandbox: true,
+            // webSecurity y allowRunningInsecureContent se quedan ACTIVOS: la
+            // app carga su UI del servidor local por HTTPS, así que no necesita
+            // desactivar la seguridad web. Mantenerlos abiertos exponía el
+            // renderer a cualquier contenido inyectado.
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            spellcheck: false
         }
     });
 
@@ -61,13 +83,30 @@ function createWindow() {
     });
 
     const protocol = getProtocol();
-    const appUrl = `${protocol}://localhost:${PORT}/desktop/`;
+    const appUrl = `${protocol}://localhost:${getPort()}/desktop/`;
 
     mainWindow.loadURL(appUrl);
 
-    // Auto grant media permissions
-    mainWindow.webContents.session.setPermissionCheckHandler(() => true);
-    mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback) => callback(true));
+    // Permisos: solo los que Lensvia necesita de verdad, y solo desde su propio
+    // servidor local. Antes se concedía CUALQUIER permiso (cámara, micro,
+    // ubicación, portapapeles, notificaciones) a cualquier origen.
+    const ALLOWED_PERMISSIONS = new Set([
+        'media',              // cámara/micro
+        'display-capture',    // captura de pantalla / audio del sistema
+        'clipboard-sanitized-write',
+        'fullscreen'
+    ]);
+    mainWindow.webContents.session.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+        const origin = (details && details.origin) || requestingOrigin;
+        if (!ALLOWED_PERMISSIONS.has(permission)) return false;
+        return !origin || isLocalUrl(origin);
+    });
+    mainWindow.webContents.session.setPermissionRequestHandler((wc, permission, callback, details) => {
+        const origin = details && details.origin;
+        const ok = ALLOWED_PERMISSIONS.has(permission) && (!origin || isLocalUrl(origin));
+        if (!ok) console.warn(`[permiso] denegado: ${permission}`);
+        callback(ok);
+    });
 
     // Build Desktop Application Menu
     const menuTemplate = [
@@ -77,13 +116,13 @@ function createWindow() {
                 {
                     label: '📱 Abrir versión Móvil en navegador',
                     click: () => {
-                        shell.openExternal(`${protocol}://${LOCAL_IP}:${PORT}/mobile/`);
+                        shell.openExternal(`${protocol}://${LOCAL_IP}:${getPort()}/mobile/`);
                     }
                 },
                 {
                     label: '🎬 Abrir fuente OBS en navegador',
                     click: () => {
-                        shell.openExternal(`${protocol}://localhost:${PORT}/obs/`);
+                        shell.openExternal(`${protocol}://localhost:${getPort()}/obs/`);
                     }
                 },
                 { type: 'separator' },
@@ -150,7 +189,7 @@ function createWindow() {
                         dialog.showMessageBox(mainWindow, {
                             type: 'info',
                             title: 'Información de Red',
-                            message: `IP Local: ${LOCAL_IP}\nPuerto: ${PORT}\nProtocolo: ${protocol.toUpperCase()}\n\nURL Móvil: ${protocol}://${LOCAL_IP}:${PORT}/mobile/`,
+                            message: `IP Local: ${LOCAL_IP}\nPuerto: ${getPort()}\nProtocolo: ${protocol.toUpperCase()}\n\nURL Móvil: ${protocol}://${LOCAL_IP}:${getPort()}/mobile/`,
                             buttons: ['Cerrar']
                         });
                     }
@@ -166,12 +205,6 @@ function createWindow() {
         mainWindow = null;
     });
 }
-
-// Ignore certificate errors globally in Electron session
-app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
-    event.preventDefault();
-    callback(true);
-});
 
 // Single Instance Lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -222,4 +255,16 @@ ipcMain.on('win-maximize-toggle', () => {
 
 ipcMain.on('win-close', () => {
     if (mainWindow) mainWindow.close();
+});
+
+// Audio del sistema: el sourceId de la pantalla lo pide el renderer, pero la
+// consulta a desktopCapturer se hace aquí (el preload va en modo sandbox).
+ipcMain.handle('sys-audio-source-id', async () => {
+    try {
+        const sources = await desktopCapturer.getSources({ types: ['screen'] });
+        return sources.length ? sources[0].id : null;
+    } catch (err) {
+        console.error('[sys-audio] no se pudo obtener la fuente:', err && err.message);
+        return null;
+    }
 });

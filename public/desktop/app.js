@@ -11,6 +11,7 @@
         socket: null,
         rtc: null,
         roomId: null,
+        roomKey: null,
         remoteStream: null,
         mediaRecorder: null,
         recordedChunks: [],
@@ -134,7 +135,7 @@
             if (state.roomId) {
                 // Reconexión: volver a la MISMA sala (crear otra dejaría
                 // al teléfono huérfano en la anterior).
-                state.socket.emit('join-room', { room: state.roomId, role: 'desktop' }, (res) => {
+                state.socket.emit('join-room', { room: state.roomId, role: 'desktop', key: state.roomKey }, (res) => {
                     if (res && res.error) {
                         state.roomId = null;
                         createRoom();
@@ -288,6 +289,7 @@ state.socket.on('peer-joined', (data) => {
             const data = await res.json();
             state.qrApp = data.appQr; state.urlApp = data.appUrl;
             state.qrWeb = data.webQr; state.urlWeb = data.webUrl;
+            if (data.key) state.roomKey = data.key;
             applyConnectMode(state.connectMode);
         } catch (err) {
             console.error('QR code error:', err);
@@ -316,6 +318,9 @@ state.socket.on('peer-joined', (data) => {
     function createRoom() {
         state.socket.emit('create-room', async (response) => {
             state.roomId = response.roomId;
+            // Clave de la sala: autoriza al teléfono a entrar. Viaja dentro de
+            // la URL del QR, así que solo entra quien tenga el QR.
+            state.roomKey = response.key || '';
             roomCode.textContent = response.roomId;
             console.log('🏠 Room created:', response.roomId);
 
@@ -1439,7 +1444,11 @@ state.socket.on('peer-joined', (data) => {
 
         // Copy buttons
         $('#btn-copy-code').addEventListener('click', () => {
-            copyToClipboard(roomCode.textContent);
+            // Se copia "CODIGO CLAVE" para poder escribirlo a mano en el
+            // teléfono (el QR ya lo incluye, esto es para cuando se teclea).
+            const code = roomCode.textContent || '';
+            const full = state.roomKey ? `${code} ${state.roomKey}` : code;
+            copyToClipboard(full);
             showToast('📋 Código copiado', 'success');
         });
 
