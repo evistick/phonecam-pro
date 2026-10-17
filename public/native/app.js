@@ -7,6 +7,10 @@
     'use strict';
 
     // ─── State ──────────────────────────────────────────────
+    // Puerto HTTP del servidor donde se conecta la app nativa (sin TLS). Antes
+    // estaba escrito como número suelto en varios sitios.
+    const NATIVE_HTTP_PORT = 3001;
+
     const state = {
         socket: null,
         rtc: null,
@@ -424,11 +428,17 @@ facingMode: 'environment', // 'user' or 'environment'
             if (data.startsWith('http://') || data.startsWith('https://')) {
                 const url = new URL(data);
                 const roomParam = url.searchParams.get('room');
+                const keyParam = url.searchParams.get('key');
                 if (roomParam) {
                     targetRoom = roomParam.toUpperCase();
                 }
-                // Force plain HTTP (port 3001) for the native app: no TLS cert hassle
-                targetHost = `http://${url.hostname}:3001`;
+                if (keyParam) state.roomKey = keyParam;
+                // La app nativa va siempre por HTTP (sin el lío del certificado
+                // autofirmado). Si el QR ya trae puerto HTTP se respeta; si es el
+                // QR de navegador (HTTPS) se usa el puerto HTTP de la app.
+                targetHost = (url.protocol === 'http:' && url.port)
+                    ? `http://${url.hostname}:${url.port}`
+                    : `http://${url.hostname}:${NATIVE_HTTP_PORT}`;
             }
         } catch (e) {}
 
@@ -454,7 +464,7 @@ facingMode: 'environment', // 'user' or 'environment'
             server = 'http://' + server;
         }
         if (!/:\d+/.test(server.split('://')[1])) {
-            server += ':3001';
+            server += ':' + NATIVE_HTTP_PORT;
         }
         return server.replace(/\/+$/, '');
     }

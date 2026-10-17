@@ -91,6 +91,8 @@ cd build/ipa && zip -r ../Lensvia-unsigned.ipa Payload
    página del servidor (no hace falta IPA).
 2. ¿Quiero la **app nativa** actualizada? → replicar los mismos cambios en `public/native/*`
    (index.html / app.js / style.css son tres archivos hermanos) y luego push para rehacer el IPA.
-3. ¿El server necesita correr en el PC? → sí, la app se conecta a `https://<ip-del-pc>:3000`
-   (HTTPS con certs locales; el certificado raíz se instala con `Lensvia-Trust.mobileconfig`).
+3. ¿El server necesita correr en el PC? → sí. Ojo con el puerto: la **app nativa** se
+   conecta por HTTP al puerto auxiliar (`:3001`, el que trae la URL del QR de la app) y
+   por eso **no necesita instalar el certificado raíz**. La versión **web móvil** sí usa
+   HTTPS (`:3000`) y en Safari sí hay que instalar `Lensvia-Trust.mobileconfig`.
 4. Copia local del IPA: `build/Lensvia-unsigned.ipa` (sobreescribible desde el link del release).

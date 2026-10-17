@@ -150,7 +150,10 @@ function createWindow() {
             submenu: [
                 { role: 'reload', label: '🔄 Recargar' },
                 { role: 'forceReload', label: '⚡ Recargar forzado' },
-                { role: 'toggleDevTools', label: '🛠️ Herramientas de desarrollador' },
+                // Las herramientas de desarrollo solo se ofrecen cuando la app
+                // se ejecuta empaquetada (para soporte). Durante el desarrollo
+                // (npm run app) siguen accesibles con F12.
+                ...(app.isPackaged ? [{ role: 'toggleDevTools', label: '🛠️ Herramientas de desarrollador' }] : []),
                 { type: 'separator' },
                 { role: 'resetZoom', label: '🔍 Tamaño normal' },
                 { role: 'zoomIn', label: '🔍+ Aumentar zoom' },

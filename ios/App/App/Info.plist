@@ -49,7 +49,8 @@
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>armv7</string>
+		<string>arm64</string>
+		<string>video-camera</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
@@ -74,10 +75,16 @@
 	<string>Lensvia se conecta a tu PC en la red local para transmitir la camara.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
+		<!-- Nada de NSAllowsArbitraryLoads: apagaba la seguridad de red de iOS
+		     COMPLETA (no solo la local) y Apple lo rechaza en revisión.
+		     Lo que hace falta es permitir la red local y el contenido web que
+		     carga el PC del usuario (http://<ip-del-pc>:3001). -->
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
 	</dict>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

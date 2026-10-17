@@ -150,6 +150,10 @@ const ioHttp = new Server(httpFallbackServer, {
 
 // ─── Static Files ──────────────────────────────────────────────
 app.use(express.static(path.join(__dirname, 'public')));
+// El manifest y el ícono de iOS piden /assets/icon.png, pero los iconos viven
+// en la raíz del proyecto (no en public/). Sin esto salían 404 y el ícono de
+// la app instalada y el manifest quedaban rotos.
+app.use('/assets', express.static(path.join(__dirname, 'assets')));
 // Límite de JSON: por defecto son 100 KB, suficiente para estas rutas y evita
 // que un cliente de la LAN mande cuerpos gigantes.
 app.use(express.json({ limit: '256kb' }));
