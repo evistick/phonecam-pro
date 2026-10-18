@@ -179,8 +179,19 @@ body.is-maximized #app {
     gap: 10px;
 }
 
-.logo-icon {
-    font-size: 15px;
+.logo-img {
+    width: 22px;
+    height: 22px;
+    display: block;
+    object-fit: contain;
+    flex-shrink: 0;
+    /* El PNG es el glifo blanco con fondo transparente: en tema oscuro brilla
+       solo, en el claro se invierte para que quede oscuro sobre el header. */
+    filter: drop-shadow(0 0 7px rgba(255, 255, 255, 0.22));
+}
+
+[data-theme="light"] .logo-img {
+    filter: invert(1) drop-shadow(0 0 7px rgba(0, 0, 0, 0.18));
 }
 
 .logo-text {
@@ -474,7 +485,9 @@ body.dragging .win:not(.win-dragging) {
 /* ─── Connect Panel ─────────────────────────────────── */
 
 #connect-panel {
-    max-width: 300px;
+    /* Antes había aquí un max-width: 300px que dejaba la ventana estrecha y
+       vertical. Ahora es ancha, en horizontal. */
+    max-width: 660px;
 }
 
 .connect-content {
@@ -482,12 +495,23 @@ body.dragging .win:not(.win-dragging) {
     text-align: center;
 }
 
-/* Versión limpia y ultra-compacta: cabe arriba sin tocar los paneles */
+/* Versión limpia, ANCHA y en horizontal: el QR a la izquierda y todo lo demás
+   en una columna a su derecha, para que la ventana sea baja y ancha. */
 .connect-content.clean {
     display: flex;
-    flex-direction: column;
-    gap: 8px;
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
     padding: 14px 16px 12px;
+    text-align: left;
+}
+
+.connect-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
 }
 
 .connect-content.clean h2 {
@@ -499,7 +523,13 @@ body.dragging .win:not(.win-dragging) {
 
 .connect-content.clean .connect-desc {
     font-size: 11px;
-    margin: -5px 0 0;
+    margin: 0;
+    max-width: none;
+    text-align: left;
+}
+
+.connect-content.clean .mode-title {
+    text-align: left;
 }
 
 .connect-desc {
@@ -562,12 +592,6 @@ body.dragging .win:not(.win-dragging) {
     margin: 0;
 }
 
-.connect-row {
-    display: flex;
-    gap: 10px;
-    align-items: stretch;
-}
-
 .connect-side {
     flex: 1;
     min-width: 0;
@@ -581,8 +605,8 @@ body.dragging .win:not(.win-dragging) {
 }
 
 #qr-container {
-    width: 108px;
-    height: 108px;
+    width: 138px;
+    height: 138px;
     margin: 0;
     flex-shrink: 0;
     display: flex;
@@ -596,8 +620,8 @@ body.dragging .win:not(.win-dragging) {
 }
 
 #qr-image {
-    width: 96px;
-    height: 96px;
+    width: 122px;
+    height: 122px;
     image-rendering: pixelated;
 }
 
@@ -654,6 +678,7 @@ body.dragging .win:not(.win-dragging) {
     text-transform: uppercase;
     letter-spacing: 0.6px;
     font-weight: 600;
+    flex-shrink: 0;
 }
 
 .room-code {
@@ -677,8 +702,14 @@ body.dragging .win:not(.win-dragging) {
     font-family: var(--font-mono);
     font-size: 10px;
     color: var(--text-secondary);
-    word-break: break-all;
-    max-width: 200px;
+    /* Una sola línea con puntos suspensivos: la URL es larguísima y al partirla
+       en varias líneas estiraba la ventana hacia abajo. La dirección completa
+       se copia con el botón de al lado. */
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
 }
 
 .copy-btn {

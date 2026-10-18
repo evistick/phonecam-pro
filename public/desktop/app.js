@@ -2036,7 +2036,7 @@ state.socket.on('peer-joined', (data) => {
     // ─── Window Management ─────────────────────────────────
     const LAYOUT_KEY = 'lensvia-layout';
     const LAYOUT_VER_KEY = 'lensvia-layout-v';
-        const LAYOUT_VER = 6;
+        const LAYOUT_VER = 7;
 
     function getWindowArea() {
         const main = document.getElementById('main');
@@ -2093,9 +2093,10 @@ state.socket.on('peer-joined', (data) => {
             else el.style.height = '';
         };
 
-        // Conectar: centrado arriba, pequeño para no chocar con los paneles.
+        // Conectar: ventana ANCHA en horizontal, centrada arriba.
         const cp = document.getElementById('connect-panel');
-        const cw = clampNum((cp && cp.offsetWidth > 220 ? cp.offsetWidth : 300), 280, Math.min(320, area.w - pad * 2));
+        const cwMax = Math.max(240, area.w - pad * 2);
+        const cw = Math.min(520, cwMax);
         const cLeft = Math.max(8, Math.round((area.w - cw) / 2));
         const cTop = 10;
         if (cp) {
@@ -2276,12 +2277,13 @@ state.socket.on('peer-joined', (data) => {
         };
         defaultLayout();
         // Reaplica el layout previo sobre el nuevo default en migraciones,
-        // para que nada se mueva al cambiar la versión.
+        // para que nada se mueva al cambiar la versión... salvo "conectar
+        // teléfono", que estrena el diseño ancho y horizontal.
         if (prevSaved && !useSaved) {
             document.querySelectorAll('.win').forEach(el => {
+                if (el.id === 'connect-panel') return;
                 applySavedRect(el, prevSaved[el.id]);
             });
-            centerConnectPanelIfUnsaved();
             saveLayout();
             return;
         }

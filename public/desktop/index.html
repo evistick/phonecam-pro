@@ -14,7 +14,7 @@
         <!-- Header -->
         <header id="header">
             <div class="header-title">
-                <span class="logo-icon">📸</span>
+                <img class="logo-img" src="/assets/logo.png" alt="" width="22" height="22" draggable="false">
                 <span class="logo-text">Lensvia</span>
             </div>
             <div class="header-right">
@@ -46,6 +46,14 @@
                 <div id="connect-panel" class="panel-card win">
                     <div class="window-bar"><span class="win-title">📡 Conectar teléfono</span></div>
                     <div class="connect-content clean">
+                        <div id="qr-container">
+                            <div id="qr-loading" class="qr-placeholder">
+                                <div class="spinner"></div>
+                                <span>Generando código...</span>
+                            </div>
+                            <img id="qr-image" alt="Código QR" style="display:none;">
+                        </div>
+                        <div class="connect-main">
                         <h2>Conecta tu teléfono</h2>
                         <p class="connect-desc">Escanea el QR con tu teléfono para empezar</p>
 
@@ -62,30 +70,22 @@
 
                         <div id="mode-title" class="mode-title">Escanea con la App de Lensvia</div>
 
-                        <div class="connect-row">
-                            <div id="qr-container">
-                                <div id="qr-loading" class="qr-placeholder">
-                                    <div class="spinner"></div>
-                                    <span>Generando código...</span>
+                        <div class="connect-side">
+                            <div class="connect-info">
+                                <div class="room-code-display">
+                                    <span class="room-label">Código de sala</span>
+                                    <span id="room-code" class="room-code">------</span>
+                                    <button id="btn-copy-code" class="copy-btn" title="Copiar código">📋</button>
                                 </div>
-                                <img id="qr-image" alt="Código QR" style="display:none;">
-                            </div>
-                            <div class="connect-side">
-                                <div class="connect-info">
-                                    <div class="room-code-display">
-                                        <span class="room-label">Código de sala</span>
-                                        <span id="room-code" class="room-code">------</span>
-                                        <button id="btn-copy-code" class="copy-btn" title="Copiar código">📋</button>
-                                    </div>
-                                    <div class="connect-divider"></div>
-                                    <div class="connect-url">
-                                        <span class="url-label">Dirección móvil</span>
-                                        <span id="mobile-url" class="url-text">---</span>
-                                        <button id="btn-copy-url" class="copy-btn" title="Copiar dirección">📋</button>
-                                    </div>
+                                <div class="connect-divider"></div>
+                                <div class="connect-url">
+                                    <span class="url-label">Dirección móvil</span>
+                                    <span id="mobile-url" class="url-text">---</span>
+                                    <button id="btn-copy-url" class="copy-btn" title="Copiar dirección">📋</button>
                                 </div>
-                                <button id="btn-new-room" class="btn-secondary btn-block">Generar nuevo código</button>
                             </div>
+                            <button id="btn-new-room" class="btn-secondary btn-block">Generar nuevo código</button>
+                        </div>
                         </div>
                     </div>
                     <div class="win-resizer"></div>
