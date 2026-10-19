@@ -625,6 +625,86 @@ body.dragging .win:not(.win-dragging) {
     image-rendering: pixelated;
 }
 
+/* ─── Modo "solo conectar / solo video" ────────────────────────────────
+   Oculta TODAS las ventanas de control menos las dos principales: el panel de
+   conectar y el de video. El que esté visible en cada momento se queda ocupando
+   prácticamente toda la ventana (así sirve igual para enseñar el QR que para
+   ver el video a pantalla completa). Se activa con el botón 🙈 del header.
+
+   Los paneles traen left/top/width/height en línea (los pone el sistema de
+   ventanas), así que aquí hace falta !important para ganarles sin tocar el
+   layout guardado: al quitar el modo, cada ventana vuelve exactamente donde
+   estaba. */
+#main.solo-conectar .win:not(#connect-panel):not(#video-panel) {
+    display: none;
+}
+
+#main.solo-conectar #connect-panel,
+#main.solo-conectar #video-panel {
+    left: 12px !important;
+    top: 12px !important;
+    width: calc(100% - 24px) !important;
+    height: calc(100% - 24px) !important;
+    max-width: none !important;
+}
+
+/* El contenido se estira y se centra, con el QR más grande para escanearlo
+   desde lejos (p. ej. para enseñárselo a otra persona). */
+#main.solo-conectar #connect-panel > .connect-content {
+    height: 100%;
+    justify-content: center;
+    align-items: center;
+    gap: 22px;
+    padding: 22px 26px;
+}
+
+#main.solo-conectar .connect-main {
+    max-width: 460px;
+}
+
+#main.solo-conectar #qr-container {
+    width: 300px;
+    height: 300px;
+    border-radius: 20px;
+}
+
+#main.solo-conectar #qr-image {
+    width: 276px;
+    height: 276px;
+}
+
+#main.solo-conectar .connect-content.clean h2 {
+    font-size: 18px;
+}
+
+#main.solo-conectar .connect-content.clean .connect-desc {
+    font-size: 12.5px;
+}
+
+#main.solo-conectar .mode-title,
+#main.solo-conectar .room-label,
+#main.solo-conectar .url-label {
+    font-size: 10px;
+}
+
+#main.solo-conectar .mode-btn {
+    font-size: 12.5px;
+    padding: 8px;
+}
+
+#main.solo-conectar .room-code {
+    font-size: 21px;
+}
+
+#main.solo-conectar .url-text {
+    font-size: 11.5px;
+}
+
+#main.solo-conectar #btn-new-room {
+    font-size: 13px;
+    padding: 9px;
+}
+
 .qr-placeholder {
     display: flex;
     flex-direction: column;

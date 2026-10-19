@@ -1939,8 +1939,29 @@ state.socket.on('peer-joined', (data) => {
         $('#btn-theme').textContent = theme === 'dark' ? '🌙' : '☀️';
     }
 
+    // ─── Modo "solo conectar" ────────────────────────────────────────
+    // Oculta todas las ventanas menos "Conectar teléfono" y deja esa ocupando
+    // casi toda la ventana. NO toca el layout guardado (el CSS usa !important
+    // para ganarle a los estilos en línea), así que al salir cada ventana
+    // vuelve exactamente donde estaba.
+    function setSoloConectar(on) {
+        const mainEl = document.getElementById('main');
+        if (!mainEl) return;
+        mainEl.classList.toggle('solo-conectar', on);
+        const focusBtn = document.getElementById('btn-focus-connect');
+        if (focusBtn) {
+            focusBtn.textContent = on ? '👁' : '🙈';
+            focusBtn.title = on
+                ? 'Mostrar todas las ventanas'
+                : 'Ocultar los paneles (dejar conectar o video a pantalla completa)';
+        }
+    }
+
     // ─── UI Helpers ─────────────────────────────────────────
     function showVideoPanel(show) {
+        // Al conectar se cambia el panel grande (de conectar a video). El modo
+        // "solo" no se toca: el CSS deja grande el que esté visible, así que
+        // funciona igual antes y después de conectar.
         connectPanel.style.display = show ? 'none' : 'block';
         videoPanel.style.display = show ? 'block' : 'none';
         saveLayout();
@@ -2833,6 +2854,10 @@ function snapDrag(x, y, w, h, main, sibs) {
             };
             document.querySelectorAll('.win').forEach(el => {
                 if (el.style.display === 'none') return;
+                // Si está oculto solo por CSS (modo "solo conectar"), tampoco se
+                // toca ni se guarda: así el layout canónico de esos paneles no se
+                // corrompe mientras están ocultos.
+                if (!el.offsetParent && el.style.position !== 'fixed') return;
                 const c = canon(el);
                 const nw = Math.max(24, c.w * s);
                 const nh = c.h ? Math.max(20, c.h * s) : 0;
@@ -2850,8 +2875,19 @@ function snapDrag(x, y, w, h, main, sibs) {
         // Guardar la posición/tamaño de las ventanas al cerrar, para que se
         // conserven exactamente como quedaron (estado "restaurar").
         window.addEventListener('beforeunload', saveLayout);
+        // ─── Modo "solo conectar" ──────────────────────────────────
+        // El botón alterna entre ocultar todo (🙈) y mostrar todo (👁).
+        const mainEl = document.getElementById('main');
+        const focusBtn = document.getElementById('btn-focus-connect');
+        if (focusBtn && mainEl) {
+            focusBtn.addEventListener('click', () => {
+                setSoloConectar(!mainEl.classList.contains('solo-conectar'));
+            });
+        }
+
         const resetBtn = document.getElementById('btn-reset-layout');
         if (resetBtn) resetBtn.addEventListener('click', () => {
+            setSoloConectar(false);
             try { localStorage.removeItem(LAYOUT_KEY); } catch (e) {}
             try { localStorage.removeItem(LAYOUT_VER_KEY); } catch (e) {}
             defaultLayout();
