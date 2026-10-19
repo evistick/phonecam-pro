@@ -494,14 +494,15 @@ html, body {
     flex-shrink: 0;
 }
 
-#local-video.orient-portrait {
-    transform: rotate(90deg);
-    width: 177.7vh;
-    max-width: none;
+/* Cuando la cámara manda vertical de verdad ya NO se rota el preview (eso era
+   un volteo falso que solo engañaba): se cambia a "contain" para que el cuadro
+   vertical entre entero en lugar de recortarse. */
+#local-video.vertical {
+    object-fit: contain;
 }
 
-#local-video.orient-landscape {
-    transform: rotate(0deg);
+#local-video.horizontal {
+    object-fit: cover;
 }
 
 /* ─── Blackout (Screen Off) Mode ────────────────────── */

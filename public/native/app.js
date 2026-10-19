@@ -765,6 +765,12 @@ facingMode: 'environment', // 'user' or 'environment'
             state.rawVideoTrack = videoTrack;
             syncQualityUI();
 
+            // La cámara arranca ya en la orientación que toque (en "Auto",
+            // según cómo esté sostenido el teléfono) y se queda escuchando
+            // los giros mientras dure la conexión.
+            await applyOrientation(state.orientation);
+            watchDeviceOrientation();
+
             setupAudioProcessing();
             initWebRTC();
 
@@ -1098,17 +1104,19 @@ facingMode: 'environment', // 'user' or 'environment'
 
     async function changeResolution(preset) {
         state.currentResolution = preset;
-        const res = LENSVIA.RESOLUTIONS[preset];
 
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
         if (track) {
             // ideal: estable en todos los teléfonos (exact peleaba con el
             // sensor: congelaba y reportaba rarezas como 2714x1526).
             // El ahorro real viene del tope de bitrate de abajo.
+            // Las dimensiones se piden YA GIRADAS si se está en vertical, para
+            // que cambiar de resolución no rompa la orientación.
+            const d = dimsForOrientation(desiredOrientation());
             try {
                 await track.applyConstraints({
-                    width: { ideal: res.width },
-                    height: { ideal: res.height }
+                    width: { ideal: d.width },
+                    height: { ideal: d.height }
                 });
             } catch (e) {
                 console.warn('Resolution change error:', e);
@@ -1116,6 +1124,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
             const settings = track.getSettings();
             resolutionLabel.textContent = `${settings.width}x${settings.height}`;
+            applyPreviewOrientation(realTrackOrientation());
         }
 
         // El tope de bitrate SÍ cambia con la resolución (antes quedaba fijo).
@@ -1192,24 +1201,106 @@ facingMode: 'environment', // 'user' or 'environment'
         localVideo.style.filter = [cssFilter, ...adjustments].filter(Boolean).join(' ') || 'none';
     }
 
-    function applyOrientation(mode) {
+    // ─── Orientación REAL de la cámara ────────────────────────────────
+    // Antes esto solo aplicaba una clase CSS con transform: rotate al preview:
+    // la cámara NUNCA cambiaba de formato y el PC seguía recibiendo el video
+    // horizontal. Ahora se cambia de verdad, se comprueba lo que la cámara
+    // entregó y se le avisa al PC para que su ventana se ponga vertical.
+
+    // Cómo está sostenido el teléfono ahora mismo.
+    function physicalOrientation() {
+        let ang = null;
+        if (screen.orientation && typeof screen.orientation.angle === 'number') ang = screen.orientation.angle;
+        else if (typeof window.orientation === 'number') ang = window.orientation;
+        if (ang === null || isNaN(ang)) {
+            return (window.innerHeight > window.innerWidth) ? 'portrait' : 'landscape';
+        }
+        ang = ((Math.round(ang) % 360) + 360) % 360;
+        return (ang === 90 || ang === 270) ? 'landscape' : 'portrait';
+    }
+
+    // Orientación efectiva que se quiere ahora: la forzada por el PC, o la
+    // física del teléfono si estamos en "Auto".
+    function desiredOrientation() {
+        if (state.orientation === 'portrait') return 'portrait';
+        if (state.orientation === 'landscape') return 'landscape';
+        return physicalOrientation();
+    }
+
+    // Los presets están en horizontal; para vertical se piden giradas.
+    function dimsForOrientation(orientation) {
+        const res = LENSVIA.RESOLUTIONS[state.currentResolution] || LENSVIA.RESOLUTIONS['720p'];
+        return orientation === 'portrait'
+            ? { width: res.height, height: res.width }
+            : { width: res.width, height: res.height };
+    }
+
+    // Lo que la cámara REALMENTE está mandando ahora mismo.
+    function realTrackOrientation() {
+        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
+        const s = track && track.getSettings ? track.getSettings() : null;
+        if (s && s.width && s.height) return s.height > s.width ? 'portrait' : 'landscape';
+        return 'landscape';
+    }
+
+    // El preview ya NO se rota con CSS: si la cámara manda vertical de verdad,
+    // girarlo otra vez lo dejaría tumbado. Solo se ajusta el encuadre para que
+    // el cuadro vertical entre entero en vez de recortarse.
+    function applyPreviewOrientation(real) {
+        localVideo.classList.remove('orient-portrait', 'orient-landscape');
+        localVideo.classList.toggle('vertical', real === 'portrait');
+        localVideo.classList.toggle('horizontal', real !== 'portrait');
+    }
+
+    async function applyOrientation(mode) {
         state.orientation = mode;
         document.querySelectorAll('#orientation-group .toggle-btn').forEach(b => {
             b.classList.toggle('active', b.dataset.value === mode);
         });
 
-        let rotation = 0;
-        if (mode === 'portrait') rotation = 90;
-        else if (mode === 'landscape') rotation = 0;
+        const desired = desiredOrientation();
+        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
 
-        const orientationClass = mode === 'portrait' ? 'orient-portrait' : 'orient-landscape';
-        localVideo.classList.remove('orient-portrait', 'orient-landscape');
-        if (mode !== 'auto') {
-            localVideo.classList.add(orientationClass);
+        if (track) {
+            const d = dimsForOrientation(desired);
+            try {
+                await track.applyConstraints({ width: { ideal: d.width }, height: { ideal: d.height } });
+            } catch (e) {
+                console.warn('Orientation change error:', e);
+            }
         }
 
+        // Manda lo que la cámara entregó de verdad: hay teléfonos que giran
+        // solos según cómo se sostienen, y otros que ignoran las dimensiones
+        // pedidas. El PC se informa del formato real, no del pedido.
+        const real = realTrackOrientation();
+        applyPreviewOrientation(real);
+
+        const s = track && track.getSettings ? track.getSettings() : null;
         if (state.socket) {
-            state.socket.emit('camera-status', { orientation: mode });
+            state.socket.emit('camera-status', {
+                orientation: mode,
+                realOrientation: real,
+                width: (s && s.width) || 0,
+                height: (s && s.height) || 0
+            });
+        }
+        return real;
+    }
+
+    // En "Auto" se sigue la rotación física del teléfono. Con retardo corto
+    // para no pedir la cámara en cada pompadeo del sensor.
+    let orientRotateTimer = null;
+    function onDeviceRotate() {
+        if (state.orientation !== 'auto') return;
+        clearTimeout(orientRotateTimer);
+        orientRotateTimer = setTimeout(() => { applyOrientation('auto'); }, 400);
+    }
+    function watchDeviceOrientation() {
+        if (screen.orientation && screen.orientation.addEventListener) {
+            screen.orientation.addEventListener('change', onDeviceRotate);
+        } else {
+            window.addEventListener('orientationchange', onDeviceRotate);
         }
     }
 

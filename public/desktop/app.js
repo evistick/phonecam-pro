@@ -46,6 +46,8 @@
         qrApp: null, urlApp: null,
         qrWeb: null, urlWeb: null,
         layoutBase: null,
+        videoVertical: null,
+        videoAspect: null,
         lastAreaW: null, lastAreaH: null,
         activeDeviceId: null,
         smoothCanvas: null,
@@ -1929,6 +1931,75 @@ state.socket.on('peer-joined', (data) => {
                 b.classList.toggle('active', b.dataset.value === status.orientation);
             });
         }
+
+        // El móvil avisa del formato que realmente está mandando: la ventana se
+        // pone vertical/horizontal aunque el <video> no haya avisado del cambio.
+        if (status.width && status.height) setVideoFormat(status.width, status.height);
+
+        // Si se pidió una orientación y el teléfono entregó otra, se avisa en
+        // vez de fallar en silencio: hay cámaras que no pueden girar el sensor.
+        if (status.orientation && status.orientation !== 'auto' && status.realOrientation
+            && status.realOrientation !== status.orientation) {
+            showToast('⚠️ Este teléfono no pudo girar la cámara a ' +
+                (status.orientation === 'portrait' ? 'vertical' : 'horizontal'), 'error');
+        }
+    }
+
+    // ─── Formato real del video recibido ───────────────────────────────
+    // La fuente de verdad es lo que LLEGA, no lo que se pidió: se lee del
+    // propio <video>. Si el teléfono manda vertical (porque lo giraron, o
+    // porque se puso de pie), la ventana se pone vertical sola.
+    function applyIncomingFormat() {
+        const v = document.getElementById('remote-video');
+        if (!v) return;
+        setVideoFormat(v.videoWidth, v.videoHeight);
+    }
+
+    // Aplica el formato que llega, venga del <video> o del aviso del teléfono.
+    // (El aviso del móvil es la red de seguridad: si el navegador no dispara el
+    // evento 'resize' al cambiar la resolución, el PC se entera igual por aquí.)
+    function setVideoFormat(w, h) {
+        if (!w || !h) return;
+        const vertical = h > w;
+        const aspect = w / h;   // la proporción real de lo que llega
+        if (state.videoVertical === vertical && state.videoAspect === aspect) return;
+        state.videoVertical = vertical;
+        state.videoAspect = aspect;
+        resizeVideoPanel(aspect);
+    }
+
+    // Pone la ventana de video en la proporción real de lo que llega (16:9,
+    // 9:16, 4:3...) sin deformar. Conserva el ÁREA: así dar la vuelta
+    // horizontal<->vertical devuelve al tamaño anterior en vez de encogerse a
+    // cada cambio (si se conservase un lado, se iba achicando siempre).
+    // Si no cabe en la ventana, se encoge proporcionalmente hasta que quepa.
+    function resizeVideoPanel(aspect) {
+        const main = document.getElementById('main').getBoundingClientRect();
+        const vp = videoPanel;
+        if (!vp || vp.style.display === 'none') return;
+        const maxW = Math.max(120, main.width - 16);
+        const maxH = Math.max(90, main.height - 16);
+        const curW = parseFloat(vp.style.width) || vp.offsetWidth || 640;
+        const curH = parseFloat(vp.style.height) || vp.offsetHeight || 360;
+        const area = Math.max(1, curW * curH);
+        let w = Math.sqrt(area * aspect);
+        let h = Math.sqrt(area / aspect);
+        const scale = Math.min(1, maxW / w, maxH / h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+        const cx = (parseFloat(vp.style.left) || 0) + curW / 2;
+        const cy = (parseFloat(vp.style.top) || 0) + curH / 2;
+        vp.style.width = w + 'px';
+        vp.style.height = h + 'px';
+        vp.style.left = clampNum(Math.round(cx - w / 2), 4, Math.max(4, main.width - w - 4)) + 'px';
+        vp.style.top = clampNum(Math.round(cy - h / 2), 4, Math.max(4, main.height - h - 4)) + 'px';
+    }
+
+    function initIncomingFormatWatch() {
+        const v = document.getElementById('remote-video');
+        if (!v) return;
+        v.addEventListener('loadedmetadata', applyIncomingFormat);
+        v.addEventListener('resize', applyIncomingFormat);
     }
 
     // ─── Theme ──────────────────────────────────────────────
@@ -2826,6 +2897,7 @@ function snapDrag(x, y, w, h, main, sibs) {
         // el botón "restaurar posición" vuelve al acomodo original cuando quieras.
         loadLayout();
         refreshProportionalZoom();
+        initIncomingFormatWatch();
         document.querySelectorAll('.win').forEach(el => {
             bindWindowDrag(el);
             bindWindowResize(el);
