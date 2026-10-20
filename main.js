@@ -5,6 +5,12 @@
 
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, desktopCapturer } = require('electron');
 const path = require('path');
+
+// La CA y el certificado del servidor viven en la carpeta de datos de la app:
+// el directorio de instalación suele ser de solo lectura (Program Files).
+// Debe fijarse ANTES de cargar server.js (que los carga al arrancar).
+process.env.LENSVIA_CERT_DIR = path.join(app.getPath('userData'), 'certs');
+
 const { startServer, getPort, getProtocol, LOCAL_IP } = require('./server');
 
 // Prevent Windows GPU process crashes on various hardware configurations.

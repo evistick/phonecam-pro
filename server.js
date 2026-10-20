@@ -68,51 +68,41 @@ function getServerIP() {
 const LOCAL_IP = bestLocalIP();
 
 // ─── SSL Certificates ──────────────────────────────────────────
+// La app genera su PROPIA CA la primera vez (certs.js) y firma con ella el
+// certificado del servidor. Antes solo existía un autofirmado: en el iPhone
+// el origen no era de confianza y getUserMedia no arrancaba, así que el
+// flujo "móvil por navegador" no funcionaba en la app instalada.
 let server;
-const certPath = path.join(__dirname, 'certs', 'server.cert');
-const keyPath = path.join(__dirname, 'certs', 'server.key');
+const certsDir = require('./certs').getCertsDir();
+let caInfo = null;   // { caCert, caCrtPem, ... }
+let certInfo = null; // { keyPem, certPem }
+let certIp = null;   // IP para la que se firmó el certificado actual
 
-if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
-    const options = {
-        key: fs.readFileSync(keyPath),
-        cert: fs.readFileSync(certPath)
-    };
-    server = https.createServer(options, app);
-    console.log('🔒 HTTPS mode enabled');
-} else {
-    // Generate certs on the fly
-    try {
-        const selfsigned = require('selfsigned');
-        const attrs = [{ name: 'commonName', value: 'Lensvia' }];
-        const opts = {
-            keySize: 2048,
-            days: 365,
-            algorithm: 'sha256',
-            extensions: [
-                {
-                    name: 'subjectAltName',
-                    altNames: [
-                        { type: 2, value: 'localhost' },
-                        { type: 7, ip: '127.0.0.1' },
-                        { type: 7, ip: LOCAL_IP }
-                    ]
-                }
-            ]
-        };
-        const pems = selfsigned.generate(attrs, opts);
-
-        // Save for reuse
-        const certDir = path.join(__dirname, 'certs');
-        if (!fs.existsSync(certDir)) fs.mkdirSync(certDir, { recursive: true });
-        fs.writeFileSync(keyPath, pems.private);
-        fs.writeFileSync(certPath, pems.cert);
-
-        server = https.createServer({ key: pems.private, cert: pems.cert }, app);
-        console.log('🔐 Generated self-signed certificates');
-    } catch (e) {
-        console.log('⚠️  Running in HTTP mode (camera access may not work on mobile)');
-        server = http.createServer(app);
+function certIps() {
+    const ips = [getServerIP()];
+    for (const entry of getLocalIPs()) {
+        if (!ips.includes(entry.addr)) ips.push(entry.addr);
     }
+    return ips;
+}
+
+function loadCertificates() {
+    const { ensureCa, ensureServerCert } = require('./certs');
+    caInfo = ensureCa(certsDir);
+    const ips = certIps();
+    certInfo = ensureServerCert(certsDir, caInfo, ips);
+    certIp = getServerIP();
+    return certInfo;
+}
+
+try {
+    const { keyPem, certPem } = loadCertificates();
+    server = https.createServer({ key: keyPem, cert: certPem }, app);
+    console.log('🔒 HTTPS mode enabled (certificado firmado por la CA de Lensvia)');
+} catch (e) {
+    console.log('⚠️  No se pudo preparar el HTTPS:', e.message);
+    server = http.createServer(app);
+    console.log('⚠️  Running in HTTP mode (camera access may not work on mobile)');
 }
 
 // ─── Socket.IO ─────────────────────────────────────────────────
@@ -220,6 +210,20 @@ app.get('/obs/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'obs', 'index.html'));
 });
 
+// Perfil de confianza para iOS: instala la CA de Lensvia en el móvil para
+// que Safari acepte el HTTPS del servidor local (sin esto, la cámara no
+// arranca en el navegador del iPhone). Se sirve desde la LAN porque el
+// perfil tiene que descargarlo el propio iPhone.
+app.get('/Lensvia-Trust.mobileconfig', (req, res) => {
+    if (!caInfo) {
+        return res.status(503).send('La CA de Lensvia aun no esta lista');
+    }
+    const { buildMobileConfig } = require('./certs');
+    res.set('Content-Type', 'application/x-apple-aspen-config');
+    res.set('Content-Disposition', 'attachment; filename="Lensvia-Trust.mobileconfig"');
+    res.send(buildMobileConfig(caInfo.caCert));
+});
+
 // QR Code API
 app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     const room = req.params.room;
@@ -250,6 +254,19 @@ app.get('/api/qrcode/:room', localOnly, async (req, res) => {
 // equipo, por eso sí se puede consultar desde la red local.
 app.get('/api/port', (req, res) => {
     res.json({ port: PORT });
+});
+
+// Perfil de confianza para el iPhone: URL + QR para instalarlo desde el
+// propio teléfono. Sin esto, el navegador del iPhone no da cámara.
+app.get('/api/trust', localOnly, async (req, res) => {
+    const ip = getServerIP();
+    const url = `https://${ip}:${PORT}/Lensvia-Trust.mobileconfig`;
+    try {
+        const qr = await QRCode.toDataURL(url, { width: 220, margin: 2 });
+        res.json({ url, qr });
+    } catch (err) {
+        res.status(500).json({ error: 'No se pudo generar el QR' });
+    }
 });
 
 // Server info API
@@ -790,6 +807,30 @@ function printBanner() {
 
 function startServer(cb) {
     let started = false;
+
+    // Si el PC cambia de red (y con ella de IP), el certificado firmado
+    // deja de cubrir la nueva IP y el iPhone lo rechaza. Se re-firma con la
+    // MISMA CA (el perfil instalado en el móvil sigue valiendo) y se
+    // actualiza el contexto TLS sin reiniciar el servidor.
+    if (server instanceof https.Server) {
+        const watcher = setInterval(() => {
+            const ip = getServerIP();
+            if (ip === certIp) return;
+            try {
+                const { ensureServerCert } = require('./certs');
+                const next = ensureServerCert(certsDir, caInfo, certIps());
+                if (typeof server.setSecureContext === 'function') {
+                    server.setSecureContext({ key: next.keyPem, cert: next.certPem });
+                }
+                certInfo = next;
+                certIp = ip;
+                console.log(`🔄 Certificado actualizado para la nueva IP (${ip})`);
+            } catch (e) {
+                console.warn('[certs] no se pudo actualizar el certificado:', e.message);
+            }
+        }, 30000);
+        if (watcher.unref) watcher.unref();
+    }
 
     // El servidor HTTP de la app iPhone antes no tenía manejador de 'error':
     // si el puerto estaba ocupado, el proceso de Electron moría de golpe.

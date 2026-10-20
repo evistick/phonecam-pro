@@ -23,6 +23,7 @@
                     <span id="connection-text">Sin conexión</span>
                 </div>
                 <button id="btn-focus-connect" class="icon-btn" title="Ocultar los paneles (dejar conectar o video a pantalla completa)">🙈</button>
+                <button id="btn-trust" class="icon-btn" title="Permitir que el iPhone confíe en este servidor (cámara en Safari)">📱</button>
                 <button id="btn-reset-layout" class="icon-btn" title="Restaurar posición de ventanas">⤾</button>
                 <button id="btn-theme" class="icon-btn" title="Cambiar tema">🌙</button>
                 <div class="win-caption">
@@ -413,6 +414,22 @@
                 </div>
             </aside>
         </main>
+    </div>
+
+    <!-- Confiar en el iPhone: instala la CA de Lensvia para que Safari dé cámara -->
+    <div id="trust-modal" class="trust-modal" style="display:none;">
+        <div class="trust-card">
+            <button id="btn-trust-close" class="trust-close" title="Cerrar">✕</button>
+            <h3>📱 Confiar en este PC</h3>
+            <p class="trust-lead">Safari en iPhone solo da cámara si el certificado HTTPS del PC es de confianza. Instala este perfil <strong>una sola vez</strong> (la app nativa de iOS no lo necesita).</p>
+            <img id="trust-qr" class="trust-qr" alt="Perfil de confianza" style="display:none;">
+            <ol class="trust-steps">
+                <li>Escanea el código con el iPhone y ábrelo en Safari.</li>
+                <li><strong>Ajustes › General › VPN y gestión de dispositivos › Instalar perfil</strong>.</li>
+                <li><strong>Ajustes › General › Información › Ajustes de confianza de certificados</strong>: activa "Lensvia Root CA".</li>
+            </ol>
+            <p id="trust-url" class="trust-url"></p>
+        </div>
     </div>
 
     <script src="/socket.io/socket.io.js"></script>

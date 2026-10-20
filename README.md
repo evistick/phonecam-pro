@@ -30,27 +30,32 @@ Dos formas de usar tu iPhone como cámara:
 
 ### Opción B — Sin instalar nada (Safari)
 1. Inicia el servidor en el PC.
-2. Abre en el iPhone: `https://IP-DEL-PC:3000/mobile/`.
-3. Escanea el QR del panel del PC y listo.
-4. Puedes "Agregar a pantalla de inicio" (PWA) para que se vea como app.
+2. En el panel del PC pulsa **📱 Confiar en el iPhone** (arriba a la derecha) y escanea el QR con el iPhone.
+3. Instala el perfil que se descarga (ver "Certificados HTTPS" más abajo).
+4. Escanea el QR de conexión y listo.
+5. Puedes "Agregar a pantalla de inicio" (PWA) para que se vea como app.
 
 ---
 
 ## 🔐 Certificados HTTPS de confianza (requisito iOS)
 
-iOS solo permite la cámara en páginas HTTPS **confiables**. El proyecto incluye una CA propia para que el iPhone confíe en tu PC local:
-
-```bash
-npm run generate-ca
-```
-
-Genera `certs/` (CA + certificado firmado) y el perfil `Lensvia-Trust.mobileconfig`.
+iOS solo permite la cámara en páginas HTTPS **confiables**. Lensvia se encarga solo:
+la primera vez que arranca crea **su propia CA** en la carpeta de datos de la app
+(`%APPDATA%\Lensvia\certs`) y firma con ella el certificado del servidor. Si
+cambias de red, el certificado se rehace (con la misma CA, así que el perfil
+instalado en el iPhone sigue valiendo).
 
 **Instalación en el iPhone (una sola vez):**
-1. Lleva `Lensvia-Trust.mobileconfig` a tu iPhone (AirDrop, iCloud Drive, WhatsApp…).
-2. *Ajustes → General → Gestión de VPN y dispositivos* → Instala el perfil.
+1. En el panel del PC pulsa **📱 Confiar en el iPhone** y escanea el QR con el iPhone.
+2. Safari descarga el perfil: ábrelo y *Ajustes → General → VPN y gestión de dispositivos* → **Instalar perfil**.
 3. *Ajustes → General → Información → Ajustes de confianza de certificados* → activa **Lensvia Root CA**.
-4. A partir de ahí la cámara funciona en Safari, en la app nativa y en OBS.
+4. A partir de ahí la cámara funciona en Safari y en OBS.
+
+> La **app nativa de iOS no necesita este paso**: usa el puerto HTTP auxiliar
+> (3001) y va sin TLS.
+
+En desarrollo puedes regenerar los certificados a mano con `npm run generate-ca`
+(crea la CA y el certificado en `certs/`).
 
 ---
 
@@ -65,12 +70,21 @@ Genera `certs/` (CA + certificado firmado) y el perfil `Lensvia-Trust.mobileconf
 
 ## 🎥 Integración con OBS Studio (Cámara Virtual)
 
-1. Abre **OBS Studio**.
-2. *Fuentes → + → Navegador (Browser)*.
-3. Pega la **URL OBS** que aparece en el panel de Lensvia.
-4. Ancho `1920`, Alto `1080`, FPS `60`.
-5. En OBS: *Controles → Iniciar cámara virtual*.
-6. En Zoom/Discord/Teams selecciona **OBS Virtual Camera**.
+Hay dos formas, según lo que quieras:
+
+**A) Fuente de navegador de OBS (la más simple)**
+1. En el panel de Lensvia, copia la **URL de fuente OBS** (botón 📋 de la fila "Fuente OBS").
+2. En OBS: *Fuentes → + → Navegador*.
+3. Pega la URL, ancho `1920`, alto `1080`, FPS `60`.
+4. En OBS: *Controles → Iniciar cámara virtual* y en Teams/Zoom selecciona **OBS Virtual Camera**.
+   > Si el certificado no está instalado en **Windows**, el navegador de OBS
+   > rechazará la página: instala la CA de Lensvia en Windows
+   > (importa `certs/ca.crt` en *Certificados de usuario → Autoridades de
+   > certificación raíz de confianza*).
+
+**B) Cámara virtual propia de Lensvia (DirectShow)**
+1. En el panel: *🎥 Activar cámara virtual*.
+2. Tu teléfono aparece como **"Lensvia"** directamente en Teams/Zoom/Meet.
 
 ---
 
@@ -121,19 +135,21 @@ El workflow `.github/workflows/build-ios.yml` compila la app en un runner de mac
 ## 📁 Estructura
 
 ```
-lensvia/
+phonecam-pro/
 ├── .github/workflows/build-ios.yml  # Build automático del IPA
 ├── ios/                             # Proyecto Xcode (Capacitor)
 ├── public/
-│   ├── mobile/                      # Interfaz de cámara del iPhone
-│   ├── native/                      # Launcher de la app nativa
+│   ├── mobile/                      # Interfaz de cámara del iPhone (web)
+│   ├── native/                      # Interfaz de cámara del iPhone (app)
 │   ├── desktop/                     # Panel de control de PC
 │   ├── obs/                         # Vista limpia para OBS
 │   └── shared/                      # Módulos WebRTC y configuración
-├── certs/                           # CA + certificado HTTPS
-├── generate-ca.js                   # Genera CA, cert y perfil iOS
+├── certs/                           # CA + certificado HTTPS (se generan solos)
+├── certs.js                         # Genera la CA y firma el certificado
+├── generate-ca.js                   # Genera CA, cert y perfil iOS (a mano)
 ├── capacitor.config.ts              # Configuración de la app nativa
 ├── server.js                        # Servidor HTTPS + WebRTC signaling
 ├── main.js                          # Electron (escritorio)
+├── test-seguridad-salas.js          # Pruebas de seguridad (15)
 └── package.json
 ```

@@ -94,5 +94,7 @@ cd build/ipa && zip -r ../Lensvia-unsigned.ipa Payload
 3. ¿El server necesita correr en el PC? → sí. Ojo con el puerto: la **app nativa** se
    conecta por HTTP al puerto auxiliar (`:3001`, el que trae la URL del QR de la app) y
    por eso **no necesita instalar el certificado raíz**. La versión **web móvil** sí usa
-   HTTPS (`:3000`) y en Safari sí hay que instalar `Lensvia-Trust.mobileconfig`.
+   HTTPS (`:3000`) y en Safari hay que instalar el perfil de confianza: la app lo
+   genera sola (pulsando **📱 Confiar en el iPhone** en el panel, que escanea el
+   iPhone y descarga `Lensvia-Trust.mobileconfig`).
 4. Copia local del IPA: `build/Lensvia-unsigned.ipa` (sobreescribible desde el link del release).

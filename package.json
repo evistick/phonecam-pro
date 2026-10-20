@@ -37,6 +37,7 @@
       "main.js",
       "preload.js",
       "server.js",
+      "certs.js",
       "package.json",
       "public/**/*",
       "assets/**/*",
