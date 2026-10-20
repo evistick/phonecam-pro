@@ -24,8 +24,20 @@ const forge = require('node-forge');
 
 // Carpeta donde viven la CA y el certificado. En la app empaquetada se
 // apunta a userData (Program Files no siempre es escribible).
+//
+// Importante: es SIEMPRE la misma carpeta (una sola CA por usuario de
+// Windows), tanto la app instalada como el desarrollo. Si cada versión
+// usara la suya, el iPhone tendría que confiar en varias CAs y bastaría con
+// reinstalar la app para que volviera el aviso de "sitio no seguro".
 function getCertsDir() {
-    return process.env.LENSVIA_CERT_DIR || path.join(__dirname, 'certs');
+    if (process.env.LENSVIA_CERT_DIR) return process.env.LENSVIA_CERT_DIR;
+    const os = require('os');
+    const home = os.homedir();
+    if (process.platform === 'win32') {
+        const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+        return path.join(appData, 'Lensvia', 'certs');
+    }
+    return path.join(home, '.lensvia', 'certs');
 }
 
 function ensureDir(dir) {

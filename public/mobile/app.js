@@ -85,6 +85,13 @@
         // autoriza a este teléfono a entrar; sin ella el servidor lo rechaza.
         const keyFromUrl = params.get('key');
 
+        // Si el navegador no confía en el certificado del PC, la cámara no
+        // arranca (getUserMedia exige un origen seguro) y el fallo es
+        // silencioso. Se avisa de lo que hay que hacer.
+        if (!window.isSecureContext) {
+            showStatus('El certificado del PC no es de confianza: instala el perfil con el botón 📱 del panel y vuelve a abrir esta página.', 'error');
+        }
+
         if (roomFromUrl) {
             if (keyFromUrl) state.roomKey = keyFromUrl;
             roomInput.value = roomFromUrl;
