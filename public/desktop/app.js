@@ -178,6 +178,9 @@ state.socket.on('peer-joined', (data) => {
                     setupWebRTC();
                 }
                 if (state.dest === 'phone') emitBeautyConfig();
+                // Reaplicar los ajustes guardados (resolución, fps, filtro y
+                // belleza) para que el móvil seConfigure solo al conectarse.
+                applySavedSettingsToPhone();
             }
         });
 
@@ -275,6 +278,7 @@ state.socket.on('peer-joined', (data) => {
 
         // UI Event listeners
         setupUIControls();
+        restoreSettingsUI();
 
         // New room button
         $('#btn-new-room').addEventListener('click', createRoom);
@@ -1401,6 +1405,7 @@ state.socket.on('peer-joined', (data) => {
 
     async function switchAudioSource(value) {
         state.audioSource = value;
+        saveSettings();
         stopAudioMonitor();
         clearAudioSourceNode();
         await startAudioMonitor();
@@ -1422,6 +1427,12 @@ state.socket.on('peer-joined', (data) => {
         const srcSel = $('#d-audio-source');
         if (srcSel) {
             srcSel.addEventListener('change', (e) => switchAudioSource(e.target.value));
+            // Restaurar la fuente de audio guardada (antes se perdía al reiniciar).
+            const savedSource = loadSettings().audioSource;
+            if (savedSource && savedSource !== 'phone') {
+                const exists = Array.from(srcSel.options || []).some((o) => o.value === savedSource);
+                if (exists) switchAudioSource(savedSource);
+            }
         }
         const sens = $('#audio-sens');
         if (sens) {
@@ -1471,6 +1482,52 @@ state.socket.on('peer-joined', (data) => {
     }
 
     // ─── UI Controls ────────────────────────────────────────
+    // Beauty on/off (compartido por el panel y el botón rápido del visor).
+    function setBeautyEnabled(on) {
+        state.beautyEnabled = on;
+        const btn = $('#d-beauty-toggle');
+        if (btn) btn.classList.toggle('active', on);
+        const s = $('#d-smooth');
+        const g = $('#d-glow');
+        const sh = $('#d-sharp');
+        if (s) s.disabled = !on;
+        if (g) g.disabled = !on;
+        if (sh) sh.disabled = !on;
+        const qb = $('#btn-beauty-quick');
+        if (qb) qb.classList.toggle('active', on);
+        // El filtro siempre lo procesa el iPhone (dest fijo en 'phone'):
+        // solo se manda la config y el iPhone aplica el filtro on-device.
+        emitBeautyConfig();
+        saveSettings();
+    }
+
+    // Restaura en la interfaz los ajustes guardados.
+    function restoreSettingsUI() {
+        const s = loadSettings();
+        const setSlider = (id, valId, key, value, suffix) => {
+            if (value === undefined || value === null) return;
+            const el = $(id);
+            if (!el) return;
+            el.value = value;
+            state[key] = value;
+            const v = $(valId);
+            if (v) v.textContent = value + (suffix || '%');
+            fillSlider(el);
+        };
+        setSlider('#d-smooth', '#d-smooth-val', 'smooth', s.smooth);
+        setSlider('#d-glow', '#d-glow-val', 'glow', s.glow);
+        setSlider('#d-sharp', '#d-sharp-val', 'sharp', s.sharp);
+        if (s.filter) {
+            const sel = $('#d-filter-select');
+            if (sel) {
+                sel.value = s.filter;
+                state.currentFilter = s.filter;
+                applyPreviewFilter();
+            }
+        }
+        if (s.beautyOn !== undefined) setBeautyEnabled(!!s.beautyOn);
+    }
+
     function setupUIControls() {
 
         // Theme toggle
@@ -1590,6 +1647,8 @@ state.socket.on('peer-joined', (data) => {
             btn.addEventListener('click', () => {
                 document.querySelectorAll('#d-res-group button').forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
+                state.resolution = btn.dataset.value;
+                saveSettings();
                 state.socket.emit('resolution-change', { value: btn.dataset.value });
             });
         });
@@ -1599,6 +1658,8 @@ state.socket.on('peer-joined', (data) => {
             btn.addEventListener('click', () => {
                 document.querySelectorAll('#d-fps-group button').forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
+                state.fps = parseInt(btn.dataset.value);
+                saveSettings();
                 state.socket.emit('fps-change', { value: parseInt(btn.dataset.value) });
             });
         });
@@ -1621,6 +1682,7 @@ state.socket.on('peer-joined', (data) => {
                 state.currentFilter = filterName;
                 applyPreviewFilter();
             }
+            saveSettings();
         });
 
         // Sliders de salida (-100 neutro 0 +100): ajustan la imagen AQUÍ
@@ -1656,6 +1718,7 @@ state.socket.on('peer-joined', (data) => {
             if (state.smooth > 0 && state.beautyEnabled) startPreviewLoop();
             if (state.smooth === 0) stopPreviewLoop();
             if (state.dest === 'phone') emitBeautyConfig();
+            saveSettings();
         });
 
         // Skin brightening
@@ -1666,6 +1729,7 @@ state.socket.on('peer-joined', (data) => {
             state.glow = val;
             applyPreviewFilter();
             if (state.dest === 'phone') emitBeautyConfig();
+            saveSettings();
         });
 
         // Skin sharpness (fine detail, restores texture over the smoothing)
@@ -1675,25 +1739,13 @@ state.socket.on('peer-joined', (data) => {
             fillSlider(e.target);
             state.sharp = val;
             if (state.dest === 'phone') emitBeautyConfig();
+            saveSettings();
         });
 
         // Beauty on/off: botón que se presiona para prender/apagar
-        const setBeautyEnabled = (on) => {
-            state.beautyEnabled = on;
-            const btn = $('#d-beauty-toggle');
-            if (btn) btn.classList.toggle('active', on);
-            $('#d-smooth').disabled = !on;
-            $('#d-glow').disabled = !on;
-            $('#d-sharp').disabled = !on;
-            const qb = $('#btn-beauty-quick');
-            if (qb) qb.classList.toggle('active', on);
-            // El filtro siempre lo procesa el iPhone (dest fijo en 'phone'):
-            // solo se manda la config y el iPhone aplica el filtro on-device.
-            emitBeautyConfig();
-        };
         $('#d-beauty-toggle').addEventListener('click', () => {
             setBeautyEnabled(!state.beautyEnabled);
-            showToast(state.beautyEnabled ? '✨ Belleza activada' : 'Belleza desactivada', '');
+            showToast(state.beautyEnabled ? '✨ Belleza activada' : '✨ Belleza desactivada', '');
         });
 
         // Quick beauty toggle in the video toolbar
@@ -2074,6 +2126,53 @@ state.socket.on('peer-joined', (data) => {
         console.log('📱 Camera capabilities:', caps);
     }
 
+    // ─── Ajustes persistentes ───────────────────────────────
+    // Antes solo se guardaba el tema: al reiniciar la app se perdían la
+    // resolución, los fps, el filtro, la belleza y la fuente de audio.
+    const SETTINGS_KEY = 'lensvia-settings';
+
+    function saveSettings() {
+        try {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+                resolution: state.resolution || '',
+                fps: state.fps || 0,
+                filter: state.currentFilter || '',
+                theme: state.theme || 'dark',
+                smooth: state.smooth || 0,
+                glow: state.glow || 0,
+                sharp: state.sharp || 0,
+                beautyOn: !!state.beautyEnabled,
+                audioSource: state.audioSource || 'phone',
+                micOn: state.micOn !== false
+            }));
+        } catch (e) { /* sin localStorage */ }
+    }
+
+    function loadSettings() {
+        try {
+            return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    // Aplica en el móvil los ajustes guardados (al conectarse).
+    function applySavedSettingsToPhone() {
+        const s = loadSettings();
+        if (!state.socket || !state.socket.connected) return;
+        if (s.resolution) state.socket.emit('resolution-change', { value: s.resolution });
+        if (s.fps) state.socket.emit('fps-change', { value: s.fps });
+        if (s.filter) state.socket.emit('filter-change', { filter: s.filter });
+        if (s.beautyOn !== undefined) {
+            state.beautyConfig = state.beautyConfig || {};
+            state.beautyConfig.on = !!s.beautyOn;
+            if (s.smooth !== undefined) state.beautyConfig.smooth = s.smooth;
+            if (s.glow !== undefined) state.beautyConfig.glow = s.glow;
+            if (s.sharp !== undefined) state.beautyConfig.sharp = s.sharp;
+            emitBeautyConfig();
+        }
+    }
+
     function updateCameraStatus(status) {
         if (status.flash !== undefined) {
             state.flashOn = status.flash;
@@ -2083,15 +2182,19 @@ state.socket.on('peer-joined', (data) => {
         }
 
         if (status.resolution) {
+            state.resolution = status.resolution;
             document.querySelectorAll('#d-res-group button').forEach(b => {
                 b.classList.toggle('active', b.dataset.value === status.resolution);
             });
+            saveSettings();
         }
 
         if (status.fps) {
+            state.fps = status.fps;
             document.querySelectorAll('#d-fps-group button').forEach(b => {
                 b.classList.toggle('active', parseInt(b.dataset.value) === status.fps);
             });
+            saveSettings();
         }
 
         if (status.orientation) {
@@ -2175,6 +2278,7 @@ state.socket.on('peer-joined', (data) => {
         state.theme = theme;
         document.documentElement.setAttribute('data-theme', theme);
         localStorage.setItem('lensvia-theme', theme);
+        saveSettings();
         $('#btn-theme').textContent = theme === 'dark' ? '🌙' : '☀️';
     }
 
