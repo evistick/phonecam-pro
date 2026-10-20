@@ -42,6 +42,7 @@ facingMode: 'environment', // 'user' or 'environment'
         beautyOn: false,
         camRetryTimer: null,
         connectTimer: null,
+        autoJoinTimer: null,
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
     };
 
@@ -442,6 +443,12 @@ facingMode: 'environment', // 'user' or 'environment'
             if (!state.roomId) {
                 // Sin sala todavía: esperar a que el servidor mande la activa.
                 showStatus('Buscando la sala del PC...', '');
+                if (state.autoJoinTimer) clearTimeout(state.autoJoinTimer);
+                state.autoJoinTimer = setTimeout(() => {
+                    if (!state.roomId) {
+                        showStatus('No hay ninguna sala abierta. Abre Lensvia en el PC y vuelve a entrar.', 'error');
+                    }
+                }, 10000);
                 return;
             }
             joinRoom();
@@ -449,6 +456,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
         // El servidor manda la sala activa cuando la app se abre sin QR.
         state.socket.on('auto-join', (data) => {
+            if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
             if (state.roomId || !data || !data.roomId) return;
             state.roomId = String(data.roomId).toUpperCase();
             state.roomKey = data.key || null;
@@ -1380,6 +1388,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     function disconnect() {
         if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
+        if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
         Object.values(state.rtcs).forEach(rtc => rtc.close());
         if (state.socket) state.socket.disconnect();
         if (state.beautyOn) { try { LensviaBeauty.stop(); } catch (e) { /* noop */ } state.beautyOn = false; }
