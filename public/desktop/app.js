@@ -123,6 +123,14 @@
         // Floating window layout
         initWindows();
 
+        // Nombre real de la cámara virtual (el filtro de OBS se llama
+        // "OBS Virtual Camera"): el panel lo muestra para que el usuario
+        // elija bien el dispositivo en Teams/Zoom.
+        fetch('/api/virtualcam/status')
+            .then((r) => r.json())
+            .then((d) => setVcamDeviceName(d && d.device))
+            .catch(() => { /* sin información: se deja el texto por defecto */ });
+
         // Connect to server (reintentos infinitos: reconecta solo)
         state.socket = io({
             transports: ['websocket', 'polling'],
@@ -187,7 +195,7 @@ state.socket.on('peer-joined', (data) => {
                 // Cerrar el WebRTC para que cuando el teléfono se vuelva a conectar
                 // se negocie desde cero (evita usar un peerConnection muerto).
                 closeRtc();
-                showToast('📱 Teléfono desconectado', 'error');
+                showToast('📱 Teléfono desconectado. Si se agotó la batería o quedó en segundo plano, abre de nuevo la app del móvil.', 'error');
             } else {
                 // Otro receptor (monitor) se fue: no afecta al stream actual.
                 if (state.rtc) {
@@ -487,6 +495,16 @@ state.socket.on('peer-joined', (data) => {
     const VCAM_MAX_H = 720;
     const VCAM_FPS = 30;
 
+    // El nombre real de la cámara virtual en Windows (el filtro de OBS se
+    // llama "OBS Virtual Camera"): el panel lo muestra tal cual para que el
+    // usuario elija el dispositivo correcto.
+    function setVcamDeviceName(name) {
+        if (!name) return;
+        state.vcamDevice = name;
+        const el = $('#vcam-device');
+        if (el) el.textContent = name;
+    }
+
     function vcamStatus(msg, type) {
         const el = $('#vcam-status');
         if (el) {
@@ -572,6 +590,22 @@ state.socket.on('peer-joined', (data) => {
         state.vcamStarting = true;
         btn.disabled = true;
         try {
+            // El filtro de cámara virtual que se usa es el de OBS Studio
+            // (obs-virtualsource.dll). Si no está instalado, el vídeo se
+            // escribe en la cola de memoria pero no aparece ninguna cámara
+            // en el sistema: mejor avisar claro que decir "cámara activa".
+            try {
+                const st = await (await fetch('/api/virtualcam/status')).json();
+                if (st && st.device) setVcamDeviceName(st.device);
+                if (st && st.filterInstalled === false) {
+                    vcamStatus('Falta la cámara virtual: instala OBS Studio (Lensvia usa su "Cámara Virtual").', 'error');
+                    showToast('⚠️ No se encuentra la cámara virtual de OBS', 'error');
+                    state.vcamStarting = false;
+                    btn.disabled = false;
+                    return;
+                }
+            } catch (e) { /* si no se puede comprobar, se sigue */ }
+
             // Cap to 720p for performance; keep dimensions even (NV12 requirement)
             const srcW = remoteVideo.videoWidth;
             const srcH = remoteVideo.videoHeight;
@@ -638,7 +672,8 @@ state.socket.on('peer-joined', (data) => {
             btn.disabled = false;
         }
         vcamStatus(
-            '✅ Cámara virtual activa (' + w + 'x' + h + '). Selecciona "Lensvia" en Teams/Zoom/Meet.',
+            '✅ Cámara virtual activa (' + w + 'x' + h + '). Selecciona "' +
+            (state.vcamDevice || 'OBS Virtual Camera') + '" en Teams/Zoom/Meet.',
             'success'
         );
     }
@@ -736,7 +771,7 @@ state.socket.on('peer-joined', (data) => {
             btn.innerHTML = '🎥 Activar cámara virtual';
             btn.classList.remove('active');
         }
-        vcamStatus('Cámara virtual detenida. Selecciona "Lensvia" en tu app de videollamada.', '');
+        vcamStatus('Cámara virtual detenida. Selecciona "' + (state.vcamDevice || 'OBS Virtual Camera') + '" en tu app de videollamada.', '');
         if (showMsg) {
             showToast('⏹️ Cámara virtual detenida', 'error');
         }

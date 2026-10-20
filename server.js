@@ -290,6 +290,49 @@ app.get('/api/info', localOnly, (req, res) => {
 const VCAM_PATH = path.join(__dirname, 'vcam-feed', 'vcam-feed.exe');
 let vcam = { active: false, proc: null, w: 0, h: 0, fps: 0 };
 
+// El filtro DirectShow que realmente muestra el vídeo es el de OBS Studio
+// (obs-virtualsource.dll): sin él, el feeder puede escribir en la cola de
+// memoria compartida pero no aparece ninguna cámara en el sistema, y el
+// usuario ve "Lensvia" en el desplegable de Teams y no funciona.
+const OBS_VCAM_CLSID = '{A3FCE0F5-3493-419F-958A-ABA1250EC20B}';
+
+function vcamFilterInfo() {
+    const result = { installed: false, name: '', path: '' };
+    try {
+        const { execFileSync } = require('child_process');
+        const out = execFileSync('reg', ['query', `HKCR\\CLSID\\${OBS_VCAM_CLSID}`, '/ve'], {
+            encoding: 'utf8',
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'ignore']
+        });
+        const m = out.match(/REG_SZ\s+(.+)/);
+        if (m) result.name = m[1].trim();
+        const out2 = execFileSync('reg', ['query', `HKCR\\CLSID\\${OBS_VCAM_CLSID}\\InprocServer32`, '/ve'], {
+            encoding: 'utf8',
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'ignore']
+        });
+        const m2 = out2.match(/REG_SZ\s+(.+)/);
+        if (m2) result.path = m2[1].trim();
+        result.installed = true;
+    } catch (e) {
+        // No está instalado: se comprueba también el archivo habitual.
+        const candidates = [
+            'C:\\Program Files\\obs-studio\\bin\\64bit\\obs-virtualsource.dll',
+            path.join(process.env.LOCALAPPDATA || '', 'Programs', 'obs-studio', 'bin', '64bit', 'obs-virtualsource.dll')
+        ];
+        for (const c of candidates) {
+            if (c && fs.existsSync(c)) {
+                result.installed = true;
+                result.path = c;
+                result.name = 'OBS Virtual Camera';
+                break;
+            }
+        }
+    }
+    return result;
+}
+
 function startVcam(w, h, fps) {
     if (vcam.active) {
         return { ok: false, error: 'La cámara virtual ya está activa' };
@@ -367,7 +410,13 @@ app.post('/api/virtualcam', localOnly, (req, res) => {
         if (!result.ok) {
             return res.status(500).json({ error: result.error });
         }
-        res.json({ ok: true, device: 'Lensvia', w, h, fps });
+        const filter = vcamFilterInfo();
+        res.json({
+            ok: true,
+            device: filter.name || 'OBS Virtual Camera',
+            filterInstalled: filter.installed,
+            w, h, fps
+        });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -380,7 +429,16 @@ app.post('/api/virtualcam/stop', localOnly, (req, res) => {
 
 // Virtual camera status
 app.get('/api/virtualcam/status', localOnly, (req, res) => {
-    res.json({ active: vcam.active, w: vcam.w, h: vcam.h, fps: vcam.fps, device: 'Lensvia' });
+    const filter = vcamFilterInfo();
+    res.json({
+        active: vcam.active,
+        w: vcam.w,
+        h: vcam.h,
+        fps: vcam.fps,
+        device: filter.name || 'OBS Virtual Camera',
+        filterInstalled: filter.installed,
+        filterPath: filter.path
+    });
 });
 
 // Room management

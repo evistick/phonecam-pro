@@ -1575,6 +1575,22 @@
             if (state.roomId && state.socket && !state.socket.connected) {
                 try { state.socket.connect(); } catch (e) {}
             }
+            // En iOS la cámara se para al ir a segundo plano: al volver, la
+            // negociación con el PC suele haber muerto. Se rehace para que
+            // el usuario no tenga que tocar nada.
+            if (state.stream && state.socket && state.socket.connected) {
+                let rehacer = false;
+                for (const id of Array.from(state.knownPeers)) {
+                    const rtc = state.rtcs[id];
+                    let st = 'closed';
+                    try { st = (rtc && rtc.peerConnection) ? rtc.peerConnection.connectionState : 'closed'; } catch (e) { st = 'closed'; }
+                    if (!rtc || st === 'closed' || st === 'failed') {
+                        removePeer(id);
+                        rehacer = true;
+                    }
+                }
+                if (rehacer) initWebRTC();
+            }
         }
     });
     window.addEventListener('online', () => {
