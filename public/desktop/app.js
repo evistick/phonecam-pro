@@ -293,8 +293,29 @@ state.socket.on('peer-joined', (data) => {
             state.qrWeb = data.webQr; state.urlWeb = data.webUrl;
             if (data.key) state.roomKey = data.key;
             applyConnectMode(state.connectMode);
+            updateObsUrl();
         } catch (err) {
             console.error('QR code error:', err);
+        }
+    }
+
+    // URL de la fuente OBS: el visor limpio con la sala ya dentro. Antes no
+    // existía ninguna forma de obtenerla (el menú de Electron abría /obs/ sin
+    // sala y el visor respondía "No room specified").
+    function updateObsUrl() {
+        const el = $('#obs-url');
+        if (!el) return;
+        if (!state.roomId) {
+            el.textContent = '---';
+            return;
+        }
+        const url = `${location.origin}/obs/?room=${encodeURIComponent(state.roomId)}`
+            + (state.roomKey ? `&key=${encodeURIComponent(state.roomKey)}` : '');
+        el.textContent = url;
+        el.title = url;
+        // El menú de Electron abre esta misma URL.
+        if (window.lensviaShell && window.lensviaShell.setObsUrl) {
+            try { window.lensviaShell.setObsUrl(url); } catch (e) { /* noop */ }
         }
     }
 
@@ -474,7 +495,29 @@ state.socket.on('peer-joined', (data) => {
         }
     }
 
-    function rgbaToNv12(src, w, h) {
+    // Croma key: sustituye el verde de fondo por negro. La cámara virtual
+    // entrega vídeo opaco (no admite alfa), así que "quitar" el verde se
+    // resuelve pintando de negro: es el estándar para OBS/Teams.
+    function isGreenPixel(r, g, b) {
+        return g > 90 && (g - r) > 45 && (g - b) > 45;
+    }
+
+    // Aplica el croma sobre los píxeles de un canvas 2D.
+    function applyChromaToCanvas(ctx, w, h) {
+        const img = ctx.getImageData(0, 0, w, h);
+        const d = img.data;
+        let changed = 0;
+        for (let i = 0; i < d.length; i += 4) {
+            if (isGreenPixel(d[i], d[i + 1], d[i + 2])) {
+                d[i] = 0; d[i + 1] = 0; d[i + 2] = 0;
+                changed++;
+            }
+        }
+        if (changed) ctx.putImageData(img, 0, 0);
+        return changed;
+    }
+
+    function rgbaToNv12(src, w, h, chroma) {
         const total = (w * h * 3) / 2;
         const yuv = new Uint8Array(total);
         const yPlane = w * h;
@@ -484,7 +527,8 @@ state.socket.on('peer-joined', (data) => {
             const rowOff = y * w * 4;
             for (let x = 0; x < w; x++) {
                 const i = rowOff + x * 4;
-                const r = src[i], g = src[i + 1], b = src[i + 2];
+                let r = src[i], g = src[i + 1], b = src[i + 2];
+                if (chroma && isGreenPixel(r, g, b)) { r = 0; g = 0; b = 0; }
                 let yv = ((66 * r + 129 * g + 25 * b + 128) >> 8) + 16;
                 yuv[o] = yv > 255 ? 255 : yv;
                 o++;
@@ -625,7 +669,7 @@ state.socket.on('peer-joined', (data) => {
                 smoothSkin(state.vcamCtx, w, h);
             }
             const img = state.vcamCtx.getImageData(0, 0, w, h);
-            const nv12 = rgbaToNv12(img.data, w, h);
+            const nv12 = rgbaToNv12(img.data, w, h, state.chromaKey);
             const dt = performance.now() - t0;
             emaMs = emaMs * 0.85 + dt * 0.15;
             // Si la PC no alcanza el ritmo, baja los fps solo (mínimo 12)
@@ -1459,6 +1503,34 @@ state.socket.on('peer-joined', (data) => {
             showToast('📋 URL copiada', 'success');
         });
 
+        // Fuente OBS: URL del visor limpio (sin interfaz) para pegar en OBS
+        // como fuente de navegador. Necesita OBS 28+ y la CA de Lensvia
+        // instalada en Windows (el certificado es autofirmado).
+        const obsUrlEl = $('#obs-url');
+        const btnCopyObs = $('#btn-copy-obs');
+        const btnOpenObs = $('#btn-open-obs');
+        if (btnCopyObs) {
+            btnCopyObs.addEventListener('click', () => {
+                copyToClipboard(obsUrlEl ? obsUrlEl.textContent : '');
+                showToast('📋 URL de OBS copiada', 'success');
+            });
+        }
+        if (btnOpenObs) {
+            btnOpenObs.addEventListener('click', async () => {
+                const url = obsUrlEl ? obsUrlEl.textContent : '';
+                if (!url || url === '---') {
+                    showToast('⚠️ Todavía no hay sala', 'error');
+                    return;
+                }
+                if (window.lensviaShell && window.lensviaShell.openLocal) {
+                    const ok = await window.lensviaShell.openLocal(url);
+                    if (!ok) showToast('⚠️ No se pudo abrir el visor', 'error');
+                } else {
+                    window.open(url, '_blank');
+                }
+            });
+        }
+
         // Conectar por web / por app: eligir qué QR mostrar
         $('#mode-app').addEventListener('click', () => applyConnectMode('app'));
         $('#mode-web').addEventListener('click', () => applyConnectMode('web'));
@@ -1657,10 +1729,10 @@ state.socket.on('peer-joined', (data) => {
         $('#d-chroma-key').addEventListener('change', (e) => {
             state.chromaKey = e.target.checked;
             remoteVideo.classList.toggle('chroma-key', state.chromaKey);
+            const badge = $('#chroma-badge');
+            if (badge) badge.style.display = state.chromaKey ? 'block' : 'none';
             if (state.chromaKey) {
-                remoteVideo.style.backgroundColor = '#00ff00';
-            } else {
-                remoteVideo.style.backgroundColor = '#000';
+                showToast('🎯 Croma key: el verde se pinta de negro en la cámara virtual y las capturas', '');
             }
         });
 
@@ -1747,6 +1819,9 @@ state.socket.on('peer-joined', (data) => {
         ctx.drawImage(remoteVideo, 0, 0);
         ctx.filter = 'none';
         ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (state.chromaKey) {
+            applyChromaToCanvas(ctx, canvas.width, canvas.height);
+        }
         if (state.beautyEnabled && state.smooth > 0) {
             detectFaces(canvas);
             if (state.faceLms && buildSmoothLayer(canvas, canvas.width, canvas.height)) {
@@ -2089,6 +2164,10 @@ state.socket.on('peer-joined', (data) => {
         }
         // Only when not typing in an input
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        // Con Ctrl/Cmd pulsado los atajos NO deben capturar la tecla: si no,
+        // Ctrl+R (recargar), Ctrl+P (imprimir), Ctrl+F (buscar) y Ctrl+G
+        // (encontrar otra vez) dejaban de funcionar en la app.
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
 
         switch (e.key) {
             case 'f':

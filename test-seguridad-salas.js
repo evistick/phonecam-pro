@@ -145,6 +145,27 @@ startServer(() => {
         const estado3 = JSON.parse((await httpsRequest('/api/virtualcam/status', 'GET')).body);
         check('El móvil real sí apaga la cámara al salir', estado3.active === false, `active=${estado3.active}`);
 
+        // 11) El visor de OBS entra desde este PC (loopback) sin clave
+        const monitor = connect();
+        await new Promise((r) => monitor.on('connect', r));
+        const obsLocal = await emit(monitor, 'join-room', { room: created.roomId, role: 'monitor' });
+        check('El visor de OBS entra sin clave (loopback)', !!(obsLocal && obsLocal.success), JSON.stringify(obsLocal));
+
+        // 12) El visor de OBS también entra con la clave (otro equipo)
+        const monitor2 = connect();
+        await new Promise((r) => monitor2.on('connect', r));
+        const obsConClave = await emit(monitor2, 'join-room', { room: created.roomId, role: 'monitor', key: created.key });
+        check('El visor de OBS entra con la clave', !!(obsConClave && obsConClave.success), JSON.stringify(obsConClave));
+
+        // 13) La página del visor de OBS se sirve y acepta la sala por URL
+        const paginaObs = await httpsRequest(`/obs/?room=${created.roomId}&key=${created.key}`, 'GET');
+        check('El visor de OBS se sirve con la sala en la URL',
+            paginaObs.status === 200 && paginaObs.body.includes("params.get('room')"),
+            `status=${paginaObs.status}`);
+
+        monitor.disconnect();
+        monitor2.disconnect();
+
         desktop.disconnect();
         intruder.disconnect();
         await wait(300);

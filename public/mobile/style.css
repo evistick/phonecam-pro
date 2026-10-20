@@ -293,6 +293,26 @@ html, body {
     gap: 12px;
 }
 
+/* Mensajes de estado visibles sobre el escáner (conexión, errores, sala). */
+.scanner-status {
+    max-width: 86%;
+    text-align: center;
+    font-size: 13px;
+    line-height: 1.35;
+    color: rgba(255, 255, 255, 0.92);
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+    padding: 0 10px;
+    min-height: 18px;
+}
+
+.scanner-status.error {
+    color: #ffb4b4;
+}
+
+.scanner-status.success {
+    color: #b9f5c8;
+}
+
 .btn-glass {
     padding: 13px 26px;
     background: linear-gradient(180deg, var(--liquid-hi), var(--liquid-lo));

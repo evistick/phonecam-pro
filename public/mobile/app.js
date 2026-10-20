@@ -91,9 +91,21 @@
             state.roomId = roomFromUrl.toUpperCase();
             connect();
         } else {
-            // Siempre arrancar en el escáner de QR. La conexión se decide al
-            // escanear el QR del PC o al seleccionar el iPhone desde el desktop.
-            startQRScanner();
+            // Sesión anterior: si el usuario ya se conectó a una sala desde este
+            // navegador, se reentra solo (el servidor avisa si ya no existe y
+            // se vuelve al escáner).
+            const prev = savedRoom();
+            if (prev && prev.room) {
+                state.roomId = prev.room;
+                if (prev.key) state.roomKey = prev.key;
+                roomInput.value = prev.room;
+                showStatus('Reconectando a la sesión anterior...', '');
+                connect();
+            } else {
+                // Siempre arrancar en el escáner de QR. La conexión se decide al
+                // escanear el QR del PC o al seleccionar el iPhone desde el desktop.
+                startQRScanner();
+            }
         }
 
         // Event listeners
@@ -410,6 +422,7 @@
 
         let targetRoom = data.trim();
         let targetHost = null;
+        let targetKey = null;
 
         // Check if QR contains full URL
         try {
@@ -419,6 +432,10 @@
                 if (roomParam) {
                     targetRoom = roomParam.toUpperCase();
                 }
+                // La clave de la sala viaja en el QR: si se redirige a otro
+                // origen hay que conservarla o el servidor pide NEED_KEY.
+                const keyParam = url.searchParams.get('key');
+                if (keyParam) targetKey = keyParam;
                 targetHost = url.origin;
             }
         } catch (e) {}
@@ -428,10 +445,12 @@
 
         if (targetHost && targetHost !== window.location.origin) {
             // Redirect to the server from the QR code
-            window.location.href = `${targetHost}/mobile/?room=${state.roomId}`;
+            const target = `${targetHost}/mobile/?room=${state.roomId}${targetKey ? `&key=${encodeURIComponent(targetKey)}` : ''}`;
+            window.location.href = target;
             return;
         }
 
+        if (targetKey) state.roomKey = targetKey;
         connect();
     }
 
@@ -476,12 +495,30 @@
     }
 
     // ─── Last-room auto-reconnect ───────────────────────────
-    function saveRoom(room) {
+    // Se guardan sala, clave y momento de la conexión para poder reentrar
+    // solo al recargar la página (antes se perdía la sesión y había que
+    // volver a escanear el QR).
+    const LAST_KEY_KEY = 'lensvia-last-room-key';
+    const LAST_TS_KEY = 'lensvia-last-room-ts';
+    const RECONNECT_MAX_AGE = 12 * 60 * 60 * 1000; // 12 h
+
+    function saveRoom(room, key) {
         try { localStorage.setItem(LAST_ROOM_KEY, room); } catch (e) { /* noop */ }
+        try { if (key) localStorage.setItem(LAST_KEY_KEY, key); } catch (e) { /* noop */ }
+        try { localStorage.setItem(LAST_TS_KEY, String(Date.now())); } catch (e) { /* noop */ }
     }
 
     function savedRoom() {
-        try { return (localStorage.getItem(LAST_ROOM_KEY) || '').trim().toUpperCase(); } catch (e) { return null; }
+        try {
+            const room = (localStorage.getItem(LAST_ROOM_KEY) || '').trim().toUpperCase();
+            if (!room) return null;
+            const ts = parseInt(localStorage.getItem(LAST_TS_KEY) || '0', 10) || 0;
+            // Sin marca de tiempo (sesión antigua) se acepta: el servidor
+            // avisará si la sala ya no existe y se vuelve al escáner.
+            if (ts && (Date.now() - ts) > RECONNECT_MAX_AGE) return null;
+            const key = localStorage.getItem(LAST_KEY_KEY) || '';
+            return { room, key };
+        } catch (e) { return null; }
     }
 
     // ─── Connection ─────────────────────────────────────────
@@ -506,7 +543,7 @@
         state.roomKey = parsed.key || null;
 
         state.roomId = room;
-        saveRoom(room);
+        saveRoom(room, state.roomKey);
         showStatus('Conectando...', '');
         connectBtn.disabled = true;
 
@@ -551,6 +588,8 @@
                     // y limpiar la sala guardada que ya no existe.
                     returnToConnect();
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) { /* noop */ }
+                    try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) { /* noop */ }
+                    try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
                     startQRScanner();
                     return;
                 }
@@ -600,6 +639,8 @@
                 if (res && res.error) {
                     // La sala ya no existe (servidor reiniciado): volver a escanear
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
+                    try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) {}
+                    try { localStorage.removeItem(LAST_TS_KEY); } catch (e) {}
                     returnToConnect();
                     startQRScanner();
                     return;
@@ -1476,6 +1517,13 @@
     function showStatus(msg, type) {
         connectStatus.textContent = msg;
         connectStatus.className = 'status-msg ' + (type || '');
+        // El panel manual está oculto mientras se escanea el QR, así que el
+        // mensaje no se veía nunca. Se refleja también en el escáner.
+        const scannerStatus = document.getElementById('scanner-status');
+        if (scannerStatus) {
+            scannerStatus.textContent = msg || '';
+            scannerStatus.className = 'scanner-status ' + (type || '');
+        }
     }
 
     function disconnect() {
@@ -1533,6 +1581,17 @@
         if (state.roomId && state.socket && !state.socket.connected) {
             try { state.socket.connect(); } catch (e) {}
         }
+    });
+
+    document.addEventListener('beauty-detector-unavailable', () => {
+        // El detector de rostro no cargó: se revierte la belleza y se avisa para
+        // no quedarse con un "Activado" que no hace nada ni emborrona el video.
+        if (state.beautyOn) stopBeauty();
+        state.beautyConfig.on = false;
+        state.beautyConfig.faceMode = true;
+        syncBeautyUI();
+        if (beautyToggle) beautyToggle.textContent = 'Error belleza';
+        showStatus('La belleza no está disponible en este navegador', 'error');
     });
 
     document.addEventListener('DOMContentLoaded', () => {

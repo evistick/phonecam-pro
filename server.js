@@ -481,6 +481,7 @@ socketServer.on('connection', (socket) => {
             secret,
             ownerId: socket.id,
             desktops: [socket.id],
+            monitors: [],
             mobile: null,
             devices: new Map(),
             created: Date.now()
@@ -528,8 +529,13 @@ socketServer.on('connection', (socket) => {
             room.deleteTimer = null;
         }
         if (role === 'desktop' || role === 'monitor') {
-            if (!room.desktops) room.desktops = [];
-            if (!room.desktops.includes(socket.id)) room.desktops.push(socket.id);
+            // El visor de OBS se guarda aparte: antes se metía en 'desktops' y
+            // eso mantenía viva la sala para siempre (el temporizador de
+            // borrado exige desktops.length === 0) y ocupaba una de las 64
+            // salas disponibles.
+            const list = role === 'monitor' ? 'monitors' : 'desktops';
+            if (!room[list]) room[list] = [];
+            if (!room[list].includes(socket.id)) room[list].push(socket.id);
         }
         if (role === 'mobile') {
             room.mobile = socket.id;
@@ -712,8 +718,8 @@ socketServer.on('connection', (socket) => {
                     }, 60000);
                 }
             } else if (clientRole === 'monitor') {
-                if (room && room.desktops) {
-                    room.desktops = room.desktops.filter(id => id !== socket.id);
+                if (room && room.monitors) {
+                    room.monitors = room.monitors.filter(id => id !== socket.id);
                 }
             } else if (clientRole === 'mobile' && room) {
                 room.mobile = null;

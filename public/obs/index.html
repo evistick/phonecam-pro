@@ -79,6 +79,9 @@
             // Get room from URL
             const params = new URLSearchParams(window.location.search);
             const roomId = params.get('room');
+            // Clave de la sala: solo hace falta si el visor se abre desde otro
+            // equipo (desde este mismo PC el servidor lo admite por loopback).
+            const roomKey = params.get('key');
 
             if (!roomId) {
                 status.innerHTML = '<p>⚠️ No room specified. Add ?room=XXXX to the URL</p>';
@@ -97,9 +100,13 @@
 
             socket.on('connect', () => {
                 console.log('[OBS] Connected to server');
-                socket.emit('join-room', { room: roomId, role: 'monitor' }, (response) => {
+                socket.emit('join-room', { room: roomId, role: 'monitor', key: roomKey || undefined }, (response) => {
                     if (response.error) {
-                        status.innerHTML = '<p>⚠️ Room not found</p>';
+                        if (response.code === 'NEED_KEY') {
+                            status.innerHTML = '<p>⚠️ Falta la clave de la sala en la URL</p>';
+                        } else {
+                            status.innerHTML = '<p>⚠️ Room not found</p>';
+                        }
                         return;
                     }
                     setupRTC();
@@ -123,7 +130,7 @@
             });
 
             socket.on('reconnect', () => {
-                socket.emit('join-room', { room: roomId, role: 'monitor' }, () => {
+                socket.emit('join-room', { room: roomId, role: 'monitor', key: roomKey || undefined }, () => {
                     setupRTC();
                 });
             });

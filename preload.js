@@ -22,3 +22,11 @@ contextBridge.exposeInMainWorld('winControls', {
 contextBridge.exposeInMainWorld('sysAudio', {
     getScreenSourceId: () => ipcRenderer.invoke('sys-audio-source-id')
 });
+
+// Abrir el visor de OBS (o la web móvil) en el navegador del sistema.
+// El proceso principal valida que la URL sea del servidor local: nunca se
+// abre nada externo enviado por la vista.
+contextBridge.exposeInMainWorld('lensviaShell', {
+    openLocal: (url) => ipcRenderer.invoke('open-local-url', url),
+    setObsUrl: (url) => ipcRenderer.send('obs-url-changed', url)
+});

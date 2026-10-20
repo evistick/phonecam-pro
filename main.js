@@ -38,6 +38,10 @@ app.on('certificate-error', (event, webContents, url, error, certificate, callba
 
 let mainWindow = null;
 let isAlwaysOnTop = false;
+// URL del visor de OBS con la sala ya dentro. La vista la envía al crear la
+// sala; el menú la usa para abrirla (antes abría /obs/ sin sala y el visor
+// respondía "No room specified").
+let obsUrl = null;
 
 const iconPath = path.join(__dirname, 'assets', 'icon.png');
 
@@ -122,7 +126,8 @@ function createWindow() {
                 {
                     label: '🎬 Abrir fuente OBS en navegador',
                     click: () => {
-                        shell.openExternal(`${protocol}://localhost:${getPort()}/obs/`);
+                        const url = obsUrl || `${protocol}://localhost:${getPort()}/obs/`;
+                        shell.openExternal(url);
                     }
                 },
                 { type: 'separator' },
@@ -269,5 +274,26 @@ ipcMain.handle('sys-audio-source-id', async () => {
     } catch (err) {
         console.error('[sys-audio] no se pudo obtener la fuente:', err && err.message);
         return null;
+    }
+});
+
+// La vista comunica la URL del visor de OBS para que el menú la abra.
+ipcMain.on('obs-url-changed', (event, url) => {
+    if (typeof url === 'string' && isLocalUrl(url)) obsUrl = url;
+});
+
+// Abrir una URL en el navegador del sistema: solo se permite la del servidor
+// local de Lensvia, nunca direcciones externas.
+ipcMain.handle('open-local-url', async (event, url) => {
+    if (typeof url !== 'string' || !isLocalUrl(url)) {
+        console.warn('[open-local-url] URL no local rechazada:', url);
+        return false;
+    }
+    try {
+        await shell.openExternal(url);
+        return true;
+    } catch (err) {
+        console.error('[open-local-url] error:', err && err.message);
+        return false;
     }
 });

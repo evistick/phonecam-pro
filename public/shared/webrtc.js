@@ -79,7 +79,10 @@ class LensviaRTC {
         this.peerConnection.oniceconnectionstatechange = () => {
             const state = this.peerConnection.iceConnectionState;
             if (state === 'failed') {
-                this.peerConnection.restartIce();
+                // restartIce() lanza InvalidStateError si la conexión no está
+                // en estado 'failed'/'disconnected'; sin try/catch la excepción
+                // escapaba sin que nadie la viera.
+                try { this.peerConnection.restartIce(); } catch (e) {}
             }
         };
 
@@ -139,9 +142,16 @@ class LensviaRTC {
      * Setup WebRTC signaling via Socket.IO
      */
     setupSignaling() {
+        // Los handlers se guardan para poder quitarse en close(): antes se
+        // registraban con funciones anónimas y nunca seHacían 'socket.off',
+        // así que cada reconexión dejaba 3 listeners zombis que intentaban
+        // procesar ofertas con peerConnection = null ("Error handling offer").
+        this._signalHandlers = [];
+
         // Receive offer
-        this.socket.on(LENSVIA.EVENTS.OFFER, async (data) => {
+        const onOffer = async (data) => {
             // Only handle offers addressed to us (multi-receiver support)
+            if (!this.peerConnection) return;
             if (this.peerId && data.from !== this.peerId) return;
             if (data.to && data.to !== this.socket.id) return;
             try {
@@ -159,10 +169,12 @@ class LensviaRTC {
             } catch (e) {
                 console.error('Error handling offer:', e);
             }
-        });
+        };
+        this._signalHandlers.push([LENSVIA.EVENTS.OFFER, onOffer]);
 
         // Receive answer
-        this.socket.on(LENSVIA.EVENTS.ANSWER, async (data) => {
+        const onAnswer = async (data) => {
+            if (!this.peerConnection) return;
             if (this.peerId && data.from !== this.peerId) return;
             if (data.to && data.to !== this.socket.id) return;
             try {
@@ -172,10 +184,12 @@ class LensviaRTC {
             } catch (e) {
                 console.error('Error handling answer:', e);
             }
-        });
+        };
+        this._signalHandlers.push([LENSVIA.EVENTS.ANSWER, onAnswer]);
 
         // Receive ICE candidate
-        this.socket.on(LENSVIA.EVENTS.ICE_CANDIDATE, async (data) => {
+        const onIceCandidate = async (data) => {
+            if (!this.peerConnection) return;
             if (this.peerId && data.from !== this.peerId) return;
             if (data.to && data.to !== this.socket.id) return;
             try {
@@ -187,7 +201,23 @@ class LensviaRTC {
             } catch (e) {
                 console.error('Error adding ICE candidate:', e);
             }
-        });
+        };
+        this._signalHandlers.push([LENSVIA.EVENTS.ICE_CANDIDATE, onIceCandidate]);
+
+        for (const [event, handler] of this._signalHandlers) {
+            this.socket.on(event, handler);
+        }
+    }
+
+    /**
+     * Remove the socket listeners registered in setupSignaling()
+     */
+    removeSignaling() {
+        if (!this._signalHandlers) return;
+        for (const [event, handler] of this._signalHandlers) {
+            try { this.socket.off(event, handler); } catch (e) {}
+        }
+        this._signalHandlers = [];
     }
 
     /**
@@ -354,6 +384,7 @@ class LensviaRTC {
      */
     close() {
         this.stopStatsMonitor();
+        this.removeSignaling();
         if (this.dataChannel) {
             try { this.dataChannel.close(); } catch (e) {}
         }

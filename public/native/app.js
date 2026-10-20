@@ -105,9 +105,20 @@ facingMode: 'environment', // 'user' or 'environment'
             state.roomId = roomFromUrl.toUpperCase();
             connect();
         } else {
-            // Siempre arrancar en el escáner de QR. La conexión se decide al
-            // escanear el QR del PC o al seleccionar el iPhone desde el desktop.
-            startQRScanner();
+            // Sesión anterior: si ya se conectó a una sala desde este móvil,
+            // se reentra solo (el servidor avisa si ya no existe).
+            const prev = savedRoom();
+            if (prev && prev.room) {
+                state.roomId = prev.room;
+                if (prev.key) state.roomKey = prev.key;
+                roomInput.value = prev.room;
+                showStatus('Reconectando a la sesión anterior...', '');
+                connect();
+            } else {
+                // Siempre arrancar en el escáner de QR. La conexión se decide al
+                // escanear el QR del PC o al seleccionar el iPhone desde el desktop.
+                startQRScanner();
+            }
         }
 
         // Event listeners
@@ -510,8 +521,28 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // ─── Last-room auto-reconnect ───────────────────────────
+    // Se guardan sala, clave y momento de la conexión para poder reentrar
+    // solo al reabrir la app (antes se perdía la sesión y había que volver
+    // a escanear el QR).
+    const LAST_KEY_KEY = 'lensvia-last-room-key';
+    const LAST_TS_KEY = 'lensvia-last-room-ts';
+    const RECONNECT_MAX_AGE = 12 * 60 * 60 * 1000; // 12 h
+
+    function saveRoom(room, key) {
+        try { localStorage.setItem(LAST_ROOM_KEY, room); } catch (e) { /* noop */ }
+        try { if (key) localStorage.setItem(LAST_KEY_KEY, key); } catch (e) { /* noop */ }
+        try { localStorage.setItem(LAST_TS_KEY, String(Date.now())); } catch (e) { /* noop */ }
+    }
+
     function savedRoom() {
-        try { return (localStorage.getItem(LAST_ROOM_KEY) || '').trim().toUpperCase(); } catch (e) { return null; }
+        try {
+            const room = (localStorage.getItem(LAST_ROOM_KEY) || '').trim().toUpperCase();
+            if (!room) return null;
+            const ts = parseInt(localStorage.getItem(LAST_TS_KEY) || '0', 10) || 0;
+            if (ts && (Date.now() - ts) > RECONNECT_MAX_AGE) return null;
+            const key = localStorage.getItem(LAST_KEY_KEY) || '';
+            return { room, key };
+        } catch (e) { return null; }
     }
 
     // El usuario puede teclear "CODIGO CLAVE" (o solo "CODIGO" si ya vino del QR).
@@ -553,7 +584,7 @@ facingMode: 'environment', // 'user' or 'environment'
         state.roomId = room;
         showStatus('Conectando...', '');
         connectBtn.disabled = true;
-        try { localStorage.setItem(LAST_ROOM_KEY, room); } catch (e) { /* noop */ }
+        saveRoom(room, state.roomKey);
 
         // Evita sockets duplicados si se llama dos veces seguidas
         if (state.socket) {
@@ -596,6 +627,8 @@ facingMode: 'environment', // 'user' or 'environment'
                     // y limpiar la sala guardada que ya no existe.
                     returnToConnect();
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) { /* noop */ }
+                    try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) { /* noop */ }
+                    try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
                     startQRScanner();
                     return;
                 }
@@ -647,6 +680,8 @@ facingMode: 'environment', // 'user' or 'environment'
                 if (res && res.error) {
                     // La sala ya no existe (servidor reiniciado): volver a escanear
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
+                    try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) {}
+                    try { localStorage.removeItem(LAST_TS_KEY); } catch (e) {}
                     returnToConnect();
                     startQRScanner();
                     return;
