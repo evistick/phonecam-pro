@@ -38,7 +38,6 @@
         orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
         blackout: false,
         beautyOn: false,
-        camRetryTimer: null,
         connectTimer: null,
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
     };
@@ -176,15 +175,6 @@
         document.addEventListener('fullscreenchange', syncFullscreenUI);
         document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
 
-        // iOS: getUserMedia requiere un toque del usuario para mostrar el prompt de permiso.
-        $('#cam-retry-btn').addEventListener('click', () => {
-            hideCamRetry();
-            if (state.stream) { try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ } }
-            state.stream = null;
-            startCamera();
-        });
-        if (localVideo) localVideo.addEventListener('loadeddata', hideCamRetry);
-
         // Sliders
         $('#zoom-slider').addEventListener('input', (e) => {
             state.zoom = parseFloat(e.target.value);
@@ -227,25 +217,6 @@
     }
 
     // ─── Cámara ─────────────────────────────────────────────
-    // iOS/WKWebView: getUserMedia necesita un gesto del usuario para mostrar el
-    // prompt de permiso. Si el arranque (sin gesto) no produce frames, se ofrece
-    // un botón de toque que reintenta la cámara.
-    function hideCamRetry() {
-        const ov = $('#cam-retry-overlay');
-        if (ov) ov.style.display = 'none';
-        if (state.camRetryTimer) {
-            clearTimeout(state.camRetryTimer);
-            state.camRetryTimer = null;
-        }
-    }
-
-    function showCamRetry(msg) {
-        const lb = $('#cam-retry-msg');
-        if (lb) lb.textContent = msg || 'Toca para activar la cámara';
-        const ov = $('#cam-retry-overlay');
-        if (ov) ov.style.display = 'flex';
-    }
-
     // ─── Device identity (para "buscar dispositivos en la red") ─
     function deviceMeta() {
         const ua = navigator.userAgent;
@@ -521,19 +492,9 @@
 
     // ─── Camera ─────────────────────────────────────────────
     async function startCamera() {
-        // Activar la pantalla de cámara de inmediato para poder ofrecer el botón de
-        // toque si getUserMedia se cuelga (permiso sin gesto en iOS).
+        // Activar la pantalla de cámara de inmediato.
         connectScreen.classList.remove('active');
         cameraScreen.classList.add('active');
-
-        // Timer ANTES de getUserMedia: la promesa puede quedar colgada hasta que el
-        // usuario toque, así que el aviso debe poder mostrarse igualmente.
-        hideCamRetry();
-        state.camRetryTimer = setTimeout(() => {
-            if (localVideo && !localVideo.videoWidth) {
-                showCamRetry('Toca para activar la cámara');
-            }
-        }, 2500);
 
         try {
             const res = LENSVIA.RESOLUTIONS[state.currentResolution];
@@ -573,12 +534,13 @@
 
         } catch (err) {
             console.error('Camera error:', err);
-            // No se vuelve a la pantalla de espera: se queda la de cámara con un
-            // botón de toque, porque en iOS el prompt de permiso necesita un gesto.
+            // Aviso en texto pequeño, NO un cartel que parezca el prompt de Apple.
             const sinApi = !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia;
-            showCamRetry(sinApi
-                ? 'Este navegador no da acceso a la cámara (abre el enlace desde la app o pulsa el botón)'
-                : 'Toca para permitir la cámara y el micrófono');
+            const msg = sinApi
+                ? 'Este navegador no da acceso a la cámara. Usa la app de Lensvia.'
+                : 'No se pudo abrir la cámara. Revisa los permisos del navegador.';
+            if (connectionLabel) connectionLabel.textContent = msg;
+            showStatus(msg, 'error');
         }
     }
 
@@ -1319,7 +1281,6 @@
             try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
             state.stream = null;
         }
-        hideCamRetry();
         cameraScreen.classList.remove('active');
         connectScreen.classList.add('active');
     }

@@ -40,7 +40,6 @@ facingMode: 'environment', // 'user' or 'environment'
         orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
         blackout: false,
         beautyOn: false,
-        camRetryTimer: null,
         connectTimer: null,
         autoJoinTimer: null,
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
@@ -201,16 +200,6 @@ facingMode: 'environment', // 'user' or 'environment'
         document.addEventListener('fullscreenchange', syncFullscreenUI);
         document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
 
-        // iOS: getUserMedia requiere un toque del usuario para mostrar el prompt de permiso.
-        // Si el intento inicial (sin gesto) se queda sin frames, el usuario toca y reintenta.
-        $('#cam-retry-btn').addEventListener('click', () => {
-            hideCamRetry();
-            if (state.stream) { try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ } }
-            state.stream = null;
-            startCamera();
-        });
-        if (localVideo) localVideo.addEventListener('loadeddata', hideCamRetry);
-
         // Sliders
         $('#zoom-slider').addEventListener('input', (e) => {
             state.zoom = parseFloat(e.target.value);
@@ -253,24 +242,6 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // ─── Cámara ─────────────────────────────────────────────
-    // iOS/WKWebView: getUserMedia necesita un gesto del usuario para mostrar el
-    // prompt de permiso. Si el arranque (sin gesto) no produce frames, se ofrece
-    // un botón de toque que reintenta la cámara.
-    function hideCamRetry() {
-        const ov = $('#cam-retry-overlay');
-        if (ov) ov.style.display = 'none';
-        if (state.camRetryTimer) {
-            clearTimeout(state.camRetryTimer);
-            state.camRetryTimer = null;
-        }
-    }
-
-    function showCamRetry(msg) {
-        const lb = $('#cam-retry-msg');
-        if (lb) lb.textContent = msg || 'Toca para activar la cámara';
-        const ov = $('#cam-retry-overlay');
-        if (ov) ov.style.display = 'flex';
-    }
 
     // Vuelve a la pantalla de conexión y detiene cualquier cámara que haya
     // quedado activa tras una conexión fallida.
@@ -279,7 +250,6 @@ facingMode: 'environment', // 'user' or 'environment'
             try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
             state.stream = null;
         }
-        hideCamRetry();
         cameraScreen.classList.remove('active');
         connectScreen.classList.add('active');
     }
@@ -592,21 +562,11 @@ facingMode: 'environment', // 'user' or 'environment'
 
     // ─── Camera ─────────────────────────────────────────────
     async function startCamera() {
-        // Activar la pantalla de cámara de inmediato para poder ofrecer el botón de
-        // toque si getUserMedia se cuelga (permiso sin gesto en iOS).
-        connectScreen.classList.remove('active');
-        cameraScreen.classList.add('active');
+    // Activar la pantalla de cámara de inmediato.
+    connectScreen.classList.remove('active');
+    cameraScreen.classList.add('active');
 
-        // Timer ANTES de getUserMedia: la promesa puede quedar colgada hasta que el
-        // usuario toque, así que el aviso debe poder mostrarse igualmente.
-        hideCamRetry();
-        state.camRetryTimer = setTimeout(() => {
-            if (localVideo && !localVideo.videoWidth) {
-                showCamRetry('Toca para activar la cámara');
-            }
-        }, 2500);
-
-        try {
+    try {
             const res = LENSVIA.RESOLUTIONS[state.currentResolution];
             state.stream = await openCameraStream({
                 facingMode: state.facingMode,
