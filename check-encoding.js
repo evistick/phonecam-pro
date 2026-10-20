@@ -2,7 +2,7 @@
 const fs = require('fs');
 
 const files = [
-    'server.js', 'main.js', 'certs.js', 'generate-ca.js', 'preload.js',
+    'server.js', 'main.js', 'preload.js',
     'public/mobile/app.js', 'public/mobile/index.html', 'public/mobile/style.css',
     'public/desktop/index.html', 'public/desktop/app.js', 'public/desktop/style.css',
     'public/shared/webrtc.js', 'public/shared/vendor/mediapipe/boot.js'

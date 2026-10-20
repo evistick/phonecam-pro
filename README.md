@@ -7,9 +7,9 @@
 ## ✨ Arquitectura (estilo Camo Studio)
 
 ```
-iPhone (app nativa / Safari)           PC (servidor + Electron)
+iPhone (app nativa)                   PC (servidor + Electron)
 ┌──────────────────────────┐          ┌───────────────────────────────┐
-│  Cámara → WebRTC (1080p) │─────────▶│  Servidor HTTPS (Socket.IO)   │
+│  Cámara → WebRTC (1080p) │─────────▶│  Servidor HTTP (Socket.IO)    │
 │  Audio del micrófono     │  WiFi    │  Panel de control Electron    │
 │  Filtros, zoom, flash    │ ◀────────│  Controles remotos            │
 │  Bloqueo de orientación  │          │  OBS Browser Source           │
@@ -28,34 +28,9 @@ Dos formas de usar tu iPhone como cámara:
 - **Se construye automáticamente en GitHub Actions** en un runner de macOS (sin necesitar Mac) y genera el archivo `.ipa`.
 - El IPA se instala con **Sideloadly** o **AltStore** usando tu Apple ID.
 
-### Opción B — Sin instalar nada (Safari)
-1. Inicia el servidor en el PC.
-2. En el panel del PC pulsa **📱 Confiar en el iPhone** (arriba a la derecha) y escanea el QR con el iPhone.
-3. Instala el perfil que se descarga (ver "Certificados HTTPS" más abajo).
-4. Escanea el QR de conexión y listo.
-5. Puedes "Agregar a pantalla de inicio" (PWA) para que se vea como app.
-
----
-
-## 🔐 Certificados HTTPS de confianza (requisito iOS)
-
-iOS solo permite la cámara en páginas HTTPS **confiables**. Lensvia se encarga solo:
-la primera vez que arranca crea **su propia CA** en la carpeta de datos de la app
-(`%APPDATA%\Lensvia\certs`) y firma con ella el certificado del servidor. Si
-cambias de red, el certificado se rehace (con la misma CA, así que el perfil
-instalado en el iPhone sigue valiendo).
-
-**Instalación en el iPhone (una sola vez):**
-1. En el panel del PC pulsa **📱 Confiar en el iPhone** y escanea el QR con el iPhone.
-2. Safari descarga el perfil: ábrelo y *Ajustes → General → VPN y gestión de dispositivos* → **Instalar perfil**.
-3. *Ajustes → General → Información → Ajustes de confianza de certificados* → activa **Lensvia Root CA**.
-4. A partir de ahí la cámara funciona en Safari y en OBS.
-
-> La **app nativa de iOS no necesita este paso**: usa el puerto HTTP auxiliar
-> (3001) y va sin TLS.
-
-En desarrollo puedes regenerar los certificados a mano con `npm run generate-ca`
-(crea la CA y el certificado en `certs/`).
+> En el iPhone el camino es la **app nativa**. Safari no sirve: iOS solo entrega
+> la cámara en páginas HTTPS de confianza pública, y un servidor local no puede
+> tenerla. Por eso todo Lensvia funciona por HTTP y el QR abre la app.
 
 ---
 
@@ -63,8 +38,7 @@ En desarrollo puedes regenerar los certificados a mano con `npm run generate-ca`
 
 1. `npm install` (la primera vez).
 2. Doble clic en `Lensvia.vbs` (o `start.bat`, o `npm start`).
-3. En el iPhone abre la app nativa o Safari y conéctate a la IP mostrada.
-4. Escanea el QR con la app del iPhone.
+3. En el iPhone abre la app nativa y escanea el QR del panel.
 
 ---
 
@@ -77,10 +51,6 @@ Hay dos formas, según lo que quieras:
 2. En OBS: *Fuentes → + → Navegador*.
 3. Pega la URL, ancho `1920`, alto `1080`, FPS `60`.
 4. En OBS: *Controles → Iniciar cámara virtual* y en Teams/Zoom selecciona **OBS Virtual Camera**.
-   > Si el certificado no está instalado en **Windows**, el navegador de OBS
-   > rechazará la página: instala la CA de Lensvia en Windows
-   > (importa `certs/ca.crt` en *Certificados de usuario → Autoridades de
-   > certificación raíz de confianza*).
 
 **B) Cámara virtual propia de Lensvia (DirectShow)**
 1. En el panel: *🎥 Activar cámara virtual*.
@@ -144,11 +114,8 @@ phonecam-pro/
 │   ├── desktop/                     # Panel de control de PC
 │   ├── obs/                         # Vista limpia para OBS
 │   └── shared/                      # Módulos WebRTC y configuración
-├── certs/                           # CA + certificado HTTPS (se generan solos)
-├── certs.js                         # Genera la CA y firma el certificado
-├── generate-ca.js                   # Genera CA, cert y perfil iOS (a mano)
 ├── capacitor.config.ts              # Configuración de la app nativa
-├── server.js                        # Servidor HTTPS + WebRTC signaling
+├── server.js                        # Servidor HTTP + WebRTC signaling
 ├── main.js                          # Electron (escritorio)
 ├── test-seguridad-salas.js          # Pruebas de seguridad (15)
 └── package.json

@@ -13,9 +13,11 @@ const path = require('path');
 const http = require('http');
 const { io: ioClient } = require(path.join(__dirname, 'node_modules', 'socket.io-client'));
 
-const { startServer, PORT } = require('./server');
+const { startServer, getPort } = require('./server');
 
-const URL_HTTPS = `https://127.0.0.1:${PORT}`;
+// El servidor puede cambiar de puerto si el 3000 está ocupado (por ejemplo si
+// la app de escritorio está abierta), así que el puerto se lee en cada uso.
+const base = () => `http://127.0.0.1:${getPort()}`;
 const results = [];
 function check(name, ok, detail) {
     results.push({ name, ok, detail: detail || '' });
@@ -23,9 +25,8 @@ function check(name, ok, detail) {
 }
 
 function connect(opts) {
-    return ioClient(URL_HTTPS, {
+    return ioClient(base(), {
         transports: ['websocket'],
-        rejectUnauthorized: false,
         ...opts
     });
 }
@@ -41,9 +42,8 @@ function emitAck(sock, ev) {
     return new Promise((resolve) => sock.emit(ev, (res) => resolve(res)));
 }
 
-// Petición simple al servidor por HTTPS ignorando el certificado autofirmado.
-function httpsRequest(pathname, method, body) {
-    const https = require('https');
+// Petición simple al servidor por HTTP.
+function httpRequest(pathname, method, body) {
     return new Promise((resolve, reject) => {
         const payload = body ? JSON.stringify(body) : null;
         const headers = {};
@@ -51,8 +51,8 @@ function httpsRequest(pathname, method, body) {
             headers['Content-Type'] = 'application/json';
             headers['Content-Length'] = Buffer.byteLength(payload);
         }
-        const req = https.request(
-            { hostname: '127.0.0.1', port: PORT, path: pathname, method, rejectUnauthorized: false, headers },
+        const req = http.request(
+            { hostname: '127.0.0.1', port: getPort(), path: pathname, method, headers },
             (res) => {
                 let data = '';
                 res.on('data', (c) => { data += c; });
@@ -111,38 +111,38 @@ startServer(() => {
         check('Inyección de ice-candidate desde fuera', iceInyectado === false, iceInyectado ? 'LEAK' : 'bloqueada');
 
         // 7) Dimensiones absurdas para tumbar el proceso hijo
-        const mala = await httpsRequest('/api/virtualcam', 'POST', { w: 100000, h: 100000, fps: 30 });
+        const mala = await httpRequest('/api/virtualcam', 'POST', { w: 100000, h: 100000, fps: 30 });
         check('Rechaza w/h absurdos (OOM)', mala.status === 400, `status=${mala.status}`);
-        const buena = await httpsRequest('/api/virtualcam', 'POST', { w: 1920, h: 1080, fps: 30 });
+        const buena = await httpRequest('/api/virtualcam', 'POST', { w: 1920, h: 1080, fps: 30 });
         check('Acepta 1920x1080@30', buena.status === 200, `status=${buena.status}`);
-        const parada = await httpsRequest('/api/virtualcam/stop', 'POST', {});
+        const parada = await httpRequest('/api/virtualcam/stop', 'POST', {});
         check('Detiene la cámara virtual', parada.status === 200, `status=${parada.status}`);
 
         // 8) El QR incluye la clave
-        const qr = await httpsRequest(`/api/qrcode/${created.roomId}`, 'GET');
+        const qr = await httpRequest(`/api/qrcode/${created.roomId}`, 'GET');
         const qrJson = JSON.parse(qr.body);
         check('La URL del QR lleva la clave', !!(qrJson.key && qrJson.url.includes('key=')), qrJson.url);
 
         // 9) Un tercero como 'desktop' que entra y sale NO debe apagar la vcam
-        await httpsRequest('/api/virtualcam', 'POST', { w: 320, h: 240, fps: 15 });
-        const estado1 = JSON.parse((await httpsRequest('/api/virtualcam/status', 'GET')).body);
+        await httpRequest('/api/virtualcam', 'POST', { w: 320, h: 240, fps: 15 });
+        const estado1 = JSON.parse((await httpRequest('/api/virtualcam/status', 'GET')).body);
         const intruso2 = connect();
         await new Promise((r) => intruso2.on('connect', r));
         await emit(intruso2, 'join-room', { room: created.roomId, role: 'desktop', key: created.key });
         await wait(300);
         intruso2.disconnect();
         await wait(700);
-        const estado2 = JSON.parse((await httpsRequest('/api/virtualcam/status', 'GET')).body);
+        const estado2 = JSON.parse((await httpRequest('/api/virtualcam/status', 'GET')).body);
         check('Tercer desktop no apaga la cámara virtual',
             estado1.active === true && estado2.active === true,
             `antes=${estado1.active} despues=${estado2.active}`);
-        await httpsRequest('/api/virtualcam/stop', 'POST', {});
+        await httpRequest('/api/virtualcam/stop', 'POST', {});
 
         // 10) Al irse el móvil real, la cámara sí se apaga
-        await httpsRequest('/api/virtualcam', 'POST', { w: 320, h: 240, fps: 15 });
+        await httpRequest('/api/virtualcam', 'POST', { w: 320, h: 240, fps: 15 });
         mobile.disconnect();
         await wait(900);
-        const estado3 = JSON.parse((await httpsRequest('/api/virtualcam/status', 'GET')).body);
+        const estado3 = JSON.parse((await httpRequest('/api/virtualcam/status', 'GET')).body);
         check('El móvil real sí apaga la cámara al salir', estado3.active === false, `active=${estado3.active}`);
 
         // 11) El visor de OBS entra desde este PC (loopback) sin clave
@@ -158,7 +158,7 @@ startServer(() => {
         check('El visor de OBS entra con la clave', !!(obsConClave && obsConClave.success), JSON.stringify(obsConClave));
 
         // 13) La página del visor de OBS se sirve y acepta la sala por URL
-        const paginaObs = await httpsRequest(`/obs/?room=${created.roomId}&key=${created.key}`, 'GET');
+        const paginaObs = await httpRequest(`/obs/?room=${created.roomId}&key=${created.key}`, 'GET');
         check('El visor de OBS se sirve con la sala en la URL',
             paginaObs.status === 200 && paginaObs.body.includes("params.get('room')"),
             `status=${paginaObs.status}`);

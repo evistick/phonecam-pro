@@ -6,25 +6,17 @@
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, desktopCapturer } = require('electron');
 const path = require('path');
 
-// La CA y el certificado del servidor viven en la carpeta de datos de la app
-// (%APPDATA%\Lensvia\certs): el directorio de instalación suele ser de solo
-// lectura (Program Files) y así la app instalada y el desarrollo comparten
-// la MISMA CA, que es lo que hace que el iPhone solo tenga que confiar una vez.
-process.env.LENSVIA_CERT_DIR = path.join(app.getPath('appData'), 'Lensvia', 'certs');
-
 const { startServer, getPort, getProtocol, LOCAL_IP } = require('./server');
 
 // Prevent Windows GPU process crashes on various hardware configurations.
-// Nota: ya NO se usa 'no-sandbox' (el sandbox del sistema queda activo) ni
-// 'ignore-certificate-errors' (solo se acepta el certificado local, abajo).
+// Nota: ya NO se usa 'no-sandbox' (el sandbox del sistema queda activo).
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('disable-gpu-compositing');
 app.commandLine.appendSwitch('disable-gpu-rasterization');
 
-// Solo se acepta el certificado autofirmado que genera el propio Lensvia para
-// su servidor local. Antes se ignoraba el error de TODAS las URLs, lo que
-// desactiva la protección TLS también frente a sitios externos.
+// ¿La URL apunta a esta misma máquina? Se usa para validar lo que se puede
+// abrir desde el panel (nunca se abre una URL externa a mano alzada).
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
 function isLocalUrl(url) {
     try {
@@ -34,14 +26,6 @@ function isLocalUrl(url) {
         return false;
     }
 }
-app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
-    if (isLocalUrl(url)) {
-        event.preventDefault();
-        callback(true);
-        return;
-    }
-    callback(false);
-});
 
 let mainWindow = null;
 let isAlwaysOnTop = false;
@@ -72,9 +56,9 @@ function createWindow() {
             contextIsolation: true,
             sandbox: true,
             // webSecurity y allowRunningInsecureContent se quedan ACTIVOS: la
-            // app carga su UI del servidor local por HTTPS, así que no necesita
-            // desactivar la seguridad web. Mantenerlos abiertos exponía el
-            // renderer a cualquier contenido inyectado.
+            // app carga su UI del servidor local, que no necesita desactivar
+            // la seguridad web. Mantenerlos abiertos exponía el renderer a
+            // cualquier contenido inyectado.
             webSecurity: true,
             allowRunningInsecureContent: false,
             spellcheck: false

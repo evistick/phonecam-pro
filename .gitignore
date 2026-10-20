@@ -8,12 +8,6 @@ out/
 # Instaladores de electron-builder (se regeneran con npm run build)
 dist-installer/
 
-# Certificates & secrets (never commit)
-# La CA y el certificado los genera la propia app (certs.js) en su carpeta de
-# datos: si se versionan, cada instalación comparte la misma clave.
-certs/*
-!certs/.gitkeep
-
 # Capacitor generated web assets (rebuilt by `npx cap sync ios`)
 ios/App/App/public/
 
@@ -28,6 +22,3 @@ xcuserdata/
 # OS
 .DS_Store
 Thumbs.db
-
-# Local app data
-Lensvia-Trust.mobileconfig

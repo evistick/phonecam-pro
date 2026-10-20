@@ -168,7 +168,7 @@ state.socket.on('peer-joined', (data) => {
             if (data.role === 'mobile') {
                 console.log('📱 Mobile peer joined');
                 updateConnectionBadge('connecting');
-                showToast('📱 Tel�fono conectado, iniciando stream...', 'success');
+                showToast('📱 Teléfono conectado, iniciando stream...', 'success');
                 // Si el RTC no existe (por ejemplo tras una reconexión del teléfono,
                 // en la que lo cerramos con peer-left), crearlo de nuevo para poder
                 // recibir el stream.
@@ -1581,33 +1581,6 @@ state.socket.on('peer-joined', (data) => {
         // Conectar por web / por app: eligir qué QR mostrar
         $('#mode-app').addEventListener('click', () => applyConnectMode('app'));
         $('#mode-web').addEventListener('click', () => applyConnectMode('web'));
-
-        // Confiar en el iPhone: perfil de la CA para que Safari dé cámara
-        const trustModal = $('#trust-modal');
-        const btnTrust = $('#btn-trust');
-        if (btnTrust && trustModal) {
-            const cerrar = () => { trustModal.style.display = 'none'; };
-            btnTrust.addEventListener('click', async () => {
-                trustModal.style.display = 'flex';
-                const qr = $('#trust-qr');
-                const url = $('#trust-url');
-                try {
-                    const res = await fetch('/api/trust');
-                    const data = await res.json();
-                    if (qr && data.qr) {
-                        qr.src = data.qr;
-                        qr.style.display = 'block';
-                    }
-                    if (url) url.textContent = data.url || '';
-                } catch (e) {
-                    if (url) url.textContent = 'No se pudo generar el perfil: ' + e.message;
-                }
-            });
-            $('#btn-trust-close').addEventListener('click', cerrar);
-            trustModal.addEventListener('click', (e) => {
-                if (e.target === trustModal) cerrar();
-            });
-        }
 
         // Virtual camera toggle
         $('#btn-vcam').addEventListener('click', toggleVirtualCamera);

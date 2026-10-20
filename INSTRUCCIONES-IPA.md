@@ -87,14 +87,11 @@ cd build/ipa && zip -r ../Lensvia-unsigned.ipa Payload
 
 ## Checklist al cambiar la app
 
-1. ¿Cambio solo la **UI web**? → editar `public/mobile/*` y probar en el teléfono desde la
-   página del servidor (no hace falta IPA).
+1. ¿Cambio solo la **UI web**? → editar `public/mobile/*`. Para probar en el iPhone
+   hace falta IPA (Safari no da la cámara en HTTP); en Android o PC sirve el navegador.
 2. ¿Quiero la **app nativa** actualizada? → replicar los mismos cambios en `public/native/*`
    (index.html / app.js / style.css son tres archivos hermanos) y luego push para rehacer el IPA.
-3. ¿El server necesita correr en el PC? → sí. Ojo con el puerto: la **app nativa** se
-   conecta por HTTP al puerto auxiliar (`:3001`, el que trae la URL del QR de la app) y
-   por eso **no necesita instalar el certificado raíz**. La versión **web móvil** sí usa
-   HTTPS (`:3000`) y en Safari hay que instalar el perfil de confianza: la app lo
-   genera sola (pulsando **📱 Confiar en el iPhone** en el panel, que escanea el
-   iPhone y descarga `Lensvia-Trust.mobileconfig`).
+3. ¿El server necesita correr en el PC? → sí. La **app nativa** se conecta por HTTP
+   al puerto auxiliar (`:3001`, el que trae la URL del QR de la app). Todo Lensvia
+   va por HTTP: no hay certificado ni perfil de confianza que instalar.
 4. Copia local del IPA: `build/Lensvia-unsigned.ipa` (sobreescribible desde el link del release).
