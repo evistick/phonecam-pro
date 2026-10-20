@@ -1,6 +1,8 @@
 /**
  * app.js — Lensvia Mobile Client (iPhone & Android)
- * Live camera QR scanning with auto-connect, WebRTC 1080p 60fps streaming & full controls
+ * WebRTC 1080p 60fps streaming con la cámara del móvil, controles completos.
+ * El QR del PC lleva ya la sala y la clave en la URL, así que al abrir este
+ * enlace se entra directo a la cámara (sin pantalla de escaneo).
  */
 
 (function () {
@@ -15,9 +17,6 @@
         roomKey: null,
         serverUrl: null,
         stream: null,
-        scannerStream: null,
-        isScanning: false,
-        scanAnimationId: null,
         knownPeers: new Set(),
         audioContext: null,
         gainNode: null,
@@ -39,7 +38,6 @@
         orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
         blackout: false,
         beautyOn: false,
-        scanRetryTimer: null,
         camRetryTimer: null,
         connectTimer: null,
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
@@ -49,12 +47,6 @@
     const $ = (sel) => document.querySelector(sel);
     const connectScreen = $('#connect-screen');
     const cameraScreen = $('#camera-screen');
-    const scannerContainer = $('#scanner-container');
-    const manualContainer = $('#manual-container');
-    const scannerVideo = $('#scanner-video');
-    const scannerCanvas = $('#scanner-canvas');
-    const roomInput = $('#room-input');
-    const connectBtn = $('#connect-btn');
     const connectStatus = $('#connect-status');
     const localVideo = $('#local-video');
     const connectionIndicator = $('#connection-indicator');
@@ -86,49 +78,25 @@
         const keyFromUrl = params.get('key');
 
         if (roomFromUrl) {
+            // Caso normal: el QR del PC trae sala y clave, así que se entra
+            // directo a la cámara (iOS pedirá permiso de cámara y micrófono).
             if (keyFromUrl) state.roomKey = keyFromUrl;
-            roomInput.value = roomFromUrl;
             state.roomId = roomFromUrl.toUpperCase();
             connect();
         } else {
             // Sesión anterior: si el usuario ya se conectó a una sala desde este
-            // navegador, se reentra solo (el servidor avisa si ya no existe y
-            // se vuelve al escáner).
+            // navegador, se reentra solo (el servidor avisa si ya no existe).
             const prev = savedRoom();
             if (prev && prev.room) {
                 state.roomId = prev.room;
                 if (prev.key) state.roomKey = prev.key;
-                roomInput.value = prev.room;
                 showStatus('Reconectando a la sesión anterior...', '');
                 connect();
             } else {
-                // Siempre arrancar en el escáner de QR. La conexión se decide al
-                // escanear el QR del PC o al seleccionar el iPhone desde el desktop.
-                startQRScanner();
+                // Sin QR ni sesión previa no hay nada que hacer: pide el enlace.
+                showStatus('Escanea el QR del PC para abrir la cámara', '');
             }
         }
-
-        // Event listeners
-        connectBtn.addEventListener('click', () => connect());
-        roomInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') connect();
-        });
-        roomInput.addEventListener('input', () => {
-            roomInput.value = roomInput.value.toUpperCase();
-        });
-
-        // Switch between Scanner and Manual Code
-        $('#btn-toggle-manual').addEventListener('click', () => {
-            stopQRScanner();
-            scannerContainer.style.display = 'none';
-            manualContainer.style.display = 'block';
-        });
-
-        $('#btn-back-scanner').addEventListener('click', () => {
-            manualContainer.style.display = 'none';
-            scannerContainer.style.display = 'flex';
-            startQRScanner();
-        });
 
         // Camera controls
         $('#btn-switch-camera').addEventListener('click', switchCamera);
@@ -209,11 +177,6 @@
         document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
 
         // iOS: getUserMedia requiere un toque del usuario para mostrar el prompt de permiso.
-        $('#scan-retry-btn').addEventListener('click', () => {
-            stopQRScanner();
-            hideScanRetry();
-            startQRScanner();
-        });
         $('#cam-retry-btn').addEventListener('click', () => {
             hideCamRetry();
             if (state.stream) { try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ } }
@@ -263,26 +226,10 @@
         document.addEventListener('dblclick', (e) => e.preventDefault());
     }
 
-    // ─── Real-Time QR Scanner ───────────────────────────────
+    // ─── Cámara ─────────────────────────────────────────────
     // iOS/WKWebView: getUserMedia necesita un gesto del usuario para mostrar el
     // prompt de permiso. Si el arranque (sin gesto) no produce frames, se ofrece
     // un botón de toque que reintenta la cámara.
-    function hideScanRetry() {
-        const ov = $('#scan-retry-overlay');
-        if (ov) ov.style.display = 'none';
-        if (state.scanRetryTimer) {
-            clearTimeout(state.scanRetryTimer);
-            state.scanRetryTimer = null;
-        }
-    }
-
-    function showScanRetry(msg) {
-        const lb = $('#scan-retry-msg');
-        if (lb) lb.textContent = msg || 'Toca para activar la cámara';
-        const ov = $('#scan-retry-overlay');
-        if (ov) ov.style.display = 'flex';
-    }
-
     function hideCamRetry() {
         const ov = $('#cam-retry-overlay');
         if (ov) ov.style.display = 'none';
@@ -297,161 +244,6 @@
         if (lb) lb.textContent = msg || 'Toca para activar la cámara';
         const ov = $('#cam-retry-overlay');
         if (ov) ov.style.display = 'flex';
-    }
-
-    async function startQRScanner() {
-        if (state.isScanning) return;
-        state.isScanning = true;
-        hideScanRetry();
-        if (state.scanAnimationId) {
-            cancelAnimationFrame(state.scanAnimationId);
-            state.scanAnimationId = null;
-        }
-
-        // Vigilancia de salud programada ANTES de getUserMedia: en iOS esa promesa
-        // puede quedar colgada hasta que el usuario toque (sin gesto no se muestra
-        // el prompt de permiso). El timer debe dispararse igual para ofrecer el botón.
-        state.scanRetryTimer = setTimeout(() => {
-            if (!state.isScanning) return;
-            if (!scannerVideo.videoWidth || scannerVideo.readyState < scannerVideo.HAVE_ENOUGH_DATA) {
-                showScanRetry('Toca para activar la cámara y escanear el QR');
-            }
-        }, 2500);
-
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: {
-                    facingMode: 'environment',
-                    width: { ideal: 1280 },
-                    height: { ideal: 720 }
-                },
-                audio: false
-            });
-
-            // Si lo cancelaron mientras esperábamos el permiso, no usar el stream.
-            if (!state.isScanning) {
-                try { stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
-                return;
-            }
-            if (state.scannerStream) {
-                try { state.scannerStream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
-            }
-            state.scannerStream = stream;
-
-            scannerVideo.srcObject = state.scannerStream;
-            scannerVideo.setAttribute('playsinline', 'true');
-            await scannerVideo.play();
-
-            if (!state.isScanning) return;
-            scanQRCodeFrame();
-
-            // Si el permiso aún no se concedió (sin gesto), la cámara no entrega frames:
-            // el timer de salud ya programado arriba mostrará el botón de toque.
-        } catch (err) {
-            console.warn('Scanner camera error:', err);
-            // Mantener la pantalla del escáner y reintentar con un toque.
-            // La opción de código manual sigue disponible debajo.
-            showScanRetry('Se necesita el permiso de la cámara para escanear el QR');
-        }
-    }
-
-    function stopQRScanner() {
-        state.isScanning = false;
-        hideScanRetry();
-        if (state.scanAnimationId) {
-            cancelAnimationFrame(state.scanAnimationId);
-            state.scanAnimationId = null;
-        }
-        if (state.scannerStream) {
-            state.scannerStream.getTracks().forEach(t => t.stop());
-            state.scannerStream = null;
-        }
-    }
-
-    // Vuelve a la pantalla de escáner / ingreso manual y detiene cualquier
-    // cámara que haya quedado activa tras una conexión fallida.
-    function returnToConnect() {
-        stopQRScanner();
-        if (state.stream) {
-            try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
-            state.stream = null;
-        }
-        cameraScreen.classList.remove('active');
-        connectScreen.classList.add('active');
-        manualContainer.style.display = 'none';
-        scannerContainer.style.display = 'flex';
-    }
-
-    function scanQRCodeFrame() {
-        if (!state.isScanning) return;
-
-        if (scannerVideo.readyState === scannerVideo.HAVE_ENOUGH_DATA) {
-            hideScanRetry();
-            const canvas = scannerCanvas;
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-            canvas.width = scannerVideo.videoWidth;
-            canvas.height = scannerVideo.videoHeight;
-
-            ctx.drawImage(scannerVideo, 0, 0, canvas.width, canvas.height);
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-            if (typeof jsQR !== 'undefined') {
-                const code = jsQR(imageData.data, imageData.width, imageData.height, {
-                    inversionAttempts: 'attemptBoth'
-                });
-
-                if (code && code.data) {
-                    console.log('🎯 QR Code detected:', code.data);
-                    handleScannedQR(code.data);
-                    return;
-                }
-            }
-        }
-
-        state.scanAnimationId = requestAnimationFrame(scanQRCodeFrame);
-    }
-
-    function handleScannedQR(data) {
-        // Haptic feedback & audio beep
-        if ('vibrate' in navigator) {
-            navigator.vibrate([80, 40, 80]);
-        }
-
-        stopQRScanner();
-
-        let targetRoom = data.trim();
-        let targetHost = null;
-        let targetKey = null;
-
-        // Check if QR contains full URL
-        try {
-            if (data.startsWith('http://') || data.startsWith('https://')) {
-                const url = new URL(data);
-                const roomParam = url.searchParams.get('room');
-                if (roomParam) {
-                    targetRoom = roomParam.toUpperCase();
-                }
-                // La clave de la sala viaja en el QR: si se redirige a otro
-                // origen hay que conservarla o el servidor pide NEED_KEY.
-                const keyParam = url.searchParams.get('key');
-                if (keyParam) targetKey = keyParam;
-                targetHost = url.origin;
-            }
-        } catch (e) {}
-
-        state.roomId = targetRoom.toUpperCase();
-        roomInput.value = state.roomId;
-
-        if (targetHost && targetHost !== window.location.origin) {
-            // Redirect to the server from the QR code
-            const target = `${targetHost}/mobile/?room=${state.roomId}${targetKey ? `&key=${encodeURIComponent(targetKey)}` : ''}`;
-            window.location.href = target;
-            return;
-        }
-
-        if (targetKey) state.roomKey = targetKey;
-        connect();
     }
 
     // ─── Device identity (para "buscar dispositivos en la red") ─
@@ -522,8 +314,8 @@
     }
 
     // ─── Connection ─────────────────────────────────────────
-    // El usuario puede teclear "CODIGO CLAVE" (o solo "CODIGO", si ya vino
-    // desde el QR). Se separa el código de sala de su clave de acceso.
+    // La sala llega en la URL del QR. Se separa el código de sala de su clave
+    // de acceso por si vienen juntos ("CODIGO CLAVE").
     function splitRoomAndKey(raw) {
         const text = String(raw || '').trim();
         const m = text.match(/^([A-Za-z0-9]{4,12})\s+(\S+)$/);
@@ -532,12 +324,10 @@
     }
 
     function connect(explicitRoom) {
-        stopQRScanner();
-
-        const parsed = splitRoomAndKey(explicitRoom || roomInput.value || state.roomId || '');
+        const parsed = splitRoomAndKey(explicitRoom || state.roomId || '');
         const room = parsed.room;
         if (!room) {
-            showStatus('Ingresa el código de sala', 'error');
+            showStatus('Escanea el QR del PC para abrir la cámara', 'error');
             return;
         }
         state.roomKey = parsed.key || null;
@@ -545,7 +335,6 @@
         state.roomId = room;
         saveRoom(room, state.roomKey);
         showStatus('Conectando...', '');
-        connectBtn.disabled = true;
 
         // Evita sockets duplicados si se llama dos veces seguidas
         if (state.socket) {
@@ -570,7 +359,6 @@
         state.connectTimer = setTimeout(() => {
             if (!state.socket || state.socket.connected) return;
             showStatus('Conectando... verifica la IP, sigo reintentando', 'error');
-            connectBtn.disabled = false;
         }, 12000);
 
         state.socket.on('connect', () => {
@@ -581,16 +369,14 @@
                 if (response.error) {
                     const sinClave = response.code === 'NEED_KEY';
                     showStatus(sinClave
-                        ? 'Código incorrecto. Escanea el QR o teclea "CÓDIGO clave".'
-                        : 'Sala no encontrada. Verifica el código.', 'error');
-                    connectBtn.disabled = false;
-                    // No quedarse en una pantalla de cámara negra: volver al escáner/manual
-                    // y limpiar la sala guardada que ya no existe.
+                        ? 'Código incorrecto. Vuelve a escanear el QR del PC.'
+                        : 'Sala no encontrada. Vuelve a escanear el QR del PC.', 'error');
+                    // No quedarse en una pantalla de cámara negra: volver a la
+                    // espera y limpiar la sala guardada que ya no existe.
                     returnToConnect();
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) { /* noop */ }
                     try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) { /* noop */ }
                     try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
-                    startQRScanner();
                     return;
                 }
                 showStatus('Conectado, iniciando cámara...', 'success');
@@ -601,7 +387,6 @@
 
         state.socket.on('connect_error', () => {
             showStatus('Error de conexión al servidor', 'error');
-            connectBtn.disabled = false;
         });
 
         state.socket.on('disconnect', () => {
@@ -637,12 +422,12 @@
             }
             state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (res) => {
                 if (res && res.error) {
-                    // La sala ya no existe (servidor reiniciado): volver a escanear
+                    // La sala ya no existe (servidor reiniciado): volver a la espera
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_TS_KEY); } catch (e) {}
+                    showStatus('La sala ya no existe. Vuelve a escanear el QR del PC.', 'error');
                     returnToConnect();
-                    startQRScanner();
                     return;
                 }
                 if (state.stream) {
@@ -677,13 +462,15 @@
     }
 
     // Abre la cámara sí o sí: intenta lo pedido y solo degrada si falla.
+    // Pide cámara Y micrófono juntos (un solo prompt), pero si el usuario
+    // rechaza el micrófono se reintenta solo con video para no quedarse a oscuras.
     async function openCameraStream(prefs) {
         const audioPrefs = {
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false
         };
-        const attempts = [
+        const videos = [
             prefs,
             { facingMode: state.facingMode, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
             { facingMode: state.facingMode, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
@@ -691,10 +478,16 @@
             true
         ];
         let lastErr = null;
-        for (const video of attempts) {
-            try {
-                return await navigator.mediaDevices.getUserMedia({ video, audio: audioPrefs });
-            } catch (e) { lastErr = e; }
+        for (const audio of [audioPrefs, false]) {
+            for (const video of videos) {
+                try {
+                    return await navigator.mediaDevices.getUserMedia({ video, audio });
+                } catch (e) {
+                    lastErr = e;
+                    // Permiso denegado de cámara: no tiene sentido seguir reintentando.
+                    if (e && e.name === 'NotAllowedError') break;
+                }
+            }
         }
         throw lastErr;
     }
@@ -780,10 +573,12 @@
 
         } catch (err) {
             console.error('Camera error:', err);
-            showStatus('Error al acceder a la cámara: ' + err.message, 'error');
-            connectBtn.disabled = false;
-            cameraScreen.classList.remove('active');
-            connectScreen.classList.add('active');
+            // No se vuelve a la pantalla de espera: se queda la de cámara con un
+            // botón de toque, porque en iOS el prompt de permiso necesita un gesto.
+            const sinApi = !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia;
+            showCamRetry(sinApi
+                ? 'Este navegador no da acceso a la cámara (abre el enlace desde la app o pulsa el botón)'
+                : 'Toca para permitir la cámara y el micrófono');
         }
     }
 
@@ -1517,16 +1312,21 @@
             `${stats.connection.rtt} ms` : '--';
     }
 
+    // Vuelve a la pantalla de espera y detiene cualquier cámara que haya
+    // quedado activa tras una conexión fallida.
+    function returnToConnect() {
+        if (state.stream) {
+            try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
+            state.stream = null;
+        }
+        hideCamRetry();
+        cameraScreen.classList.remove('active');
+        connectScreen.classList.add('active');
+    }
+
     function showStatus(msg, type) {
         connectStatus.textContent = msg;
         connectStatus.className = 'status-msg ' + (type || '');
-        // El panel manual está oculto mientras se escanea el QR, así que el
-        // mensaje no se veía nunca. Se refleja también en el escáner.
-        const scannerStatus = document.getElementById('scanner-status');
-        if (scannerStatus) {
-            scannerStatus.textContent = msg || '';
-            scannerStatus.className = 'scanner-status ' + (type || '');
-        }
     }
 
     function disconnect() {
@@ -1545,13 +1345,7 @@
 
         cameraScreen.classList.remove('active');
         connectScreen.classList.add('active');
-        connectBtn.disabled = false;
-        showStatus('Desconectado', '');
-
-        // Re-enable scanner
-        manualContainer.style.display = 'none';
-        scannerContainer.style.display = 'flex';
-        startQRScanner();
+        showStatus('Desconectado. Vuelve a escanear el QR del PC.', '');
     }
 
     // ─── Keep Awake & Lifecycle ─────────────────────────────
