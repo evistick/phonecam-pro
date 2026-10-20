@@ -235,8 +235,12 @@ app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     const key = rooms.get(room) ? rooms.get(room).secret : '';
     // QR para la APP nativa del iPhone: HTTP (que la app usa sin TLS).
     const appUrl = `http://${ip}:${HTTP_PORT}/mobile/?room=${room}&key=${encodeURIComponent(key)}`;
-    // QR para el NAVEGADOR web: HTTPS (los navegadores bloquean la cámara en HTTP).
-    const webUrl = `https://${ip}:${PORT}/mobile/?room=${room}&key=${encodeURIComponent(key)}`;
+    // QR para el NAVEGADOR: también HTTP. La página móvil comprueba si el
+    // certificado del PC ya es de confianza y, si lo es, salta sola al HTTPS;
+    // si no, guía en dos pasos (instalar el perfil y activar la confianza).
+    // Así quien escanee nunca se encuentra la pantalla de "sitio no seguro"
+    // de Safari, que además bloquea la cámara.
+    const webUrl = appUrl;
     try {
         const opts = { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } };
         const [appQr, webQr] = await Promise.all([
@@ -257,16 +261,32 @@ app.get('/api/port', (req, res) => {
 });
 
 // Perfil de confianza para el iPhone: URL + QR para instalarlo desde el
-// propio teléfono. Sin esto, el navegador del iPhone no da cámara.
+// propio teléfono. Sin esto, el navegador del iPhone no da cámara. Se entrega
+// por HTTP a propósito: si fuera por HTTPS, Safari avisa del certificado justo
+// al intentar descargarlo.
 app.get('/api/trust', localOnly, async (req, res) => {
     const ip = getServerIP();
-    const url = `https://${ip}:${PORT}/Lensvia-Trust.mobileconfig`;
+    const url = `http://${ip}:${HTTP_PORT}/Lensvia-Trust.mobileconfig`;
     try {
         const qr = await QRCode.toDataURL(url, { width: 220, margin: 2 });
         res.json({ url, qr });
     } catch (err) {
         res.status(500).json({ error: 'No se pudo generar el QR' });
     }
+});
+
+// Comprobación de confianza del certificado. La página móvil (que se abre por
+// HTTP para no asustar a Safari) embebe esta ruta en un iframe: si el
+// certificado ya es de confianza el iframe se carga y avisa al padre, que salta
+// solo al HTTPS; si no, el iframe falla en silencio y se muestran los pasos.
+app.get('/trust-check', (req, res) => {
+    // Sin esta cabecera no deja embeber el iframe desde el origen HTTP.
+    res.removeHeader('X-Frame-Options');
+    res.type('html').send(
+        '<!doctype html><meta charset="utf-8"><title>Lensvia</title>' +
+        '<script>try{parent.postMessage({lensviaTrust:"ok"},"*")}catch(e){}</script>' +
+        '<body style="font:13px system-ui;color:#666;margin:12px">Certificado correcto</body>'
+    );
 });
 
 // Server info API

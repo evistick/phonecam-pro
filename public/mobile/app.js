@@ -85,11 +85,13 @@
         // autoriza a este teléfono a entrar; sin ella el servidor lo rechaza.
         const keyFromUrl = params.get('key');
 
-        // Si el navegador no confía en el certificado del PC, la cámara no
-        // arranca (getUserMedia exige un origen seguro) y el fallo es
-        // silencioso. Se avisa de lo que hay que hacer.
-        if (!window.isSecureContext) {
-            showStatus('El certificado del PC no es de confianza: instala el perfil con el botón 📱 del panel y vuelve a abrir esta página.', 'error');
+        // Si el QR se abrio por HTTP y el certificado del PC todavia no es de
+        // confianza, la camara no arrancaria (getUserMedia exige un origen
+        // seguro). En vez de dejarlo en un error silencioso, se muestra la guia
+        // de dos pasos; en cuanto el certificado vale, la pagina salta sola.
+        if (window.LENSVIA_NEEDS_TRUST) {
+            showTrustScreen(params);
+            return;
         }
 
         if (roomFromUrl) {
@@ -526,6 +528,43 @@
             const key = localStorage.getItem(LAST_KEY_KEY) || '';
             return { room, key };
         } catch (e) { return null; }
+    }
+
+    // ─── Pantalla de confianza del certificado ─────────────
+    // El QR abre la página por HTTP (para que Safari no enseñe la pantalla de
+    // "sitio no seguro"). Si el certificado del PC todavía no es de confianza,
+    // la cámara no arrancaría: aquí se guía en dos pasos y, en cuanto el
+    // certificado es válido, se salta solo al HTTPS conservando sala y clave.
+    function showTrustScreen(params) {
+        const screen = $('#trust-screen');
+        const hint = $('#trust-hint');
+        if (!screen) return;
+        $('#connect-screen').style.display = 'none';
+        screen.style.display = 'flex';
+
+        const room = (params.get('room') || state.roomId || '').toUpperCase();
+        // La misma página por HTTPS, con la sala y la clave que trae el QR.
+        const secureUrl = () => window.LENSVIA_HTTPS_URL
+            || `https://${location.hostname}:3000${location.pathname}${location.search}`;
+
+        // La descarga va por HTTP: por HTTPS Safari avisaría del certificado
+        // justo al intentar bajar el perfil.
+        const install = $('#trust-install');
+        if (install) install.href = `${location.origin}/Lensvia-Trust.mobileconfig`;
+
+        const open = $('#trust-open');
+        if (open) open.addEventListener('click', () => { location.href = secureUrl(); });
+
+        // Si el certificado ya es de confianza, el iframe de /trust-check avisa
+        // al padre y la página se redirige sola al HTTPS (lo monta el script del
+        // <head>). Si a los pocos segundos seguimos aquí, es que no lo es.
+        if (hint) {
+            hint.textContent = room ? `Sala ${room}. Comprobando el certificado…`
+                : 'Comprobando el certificado…';
+            setTimeout(() => {
+                hint.textContent = 'El certificado todavía no es de confianza: completa los dos pasos de arriba.';
+            }, 3500);
+        }
     }
 
     // ─── Connection ─────────────────────────────────────────
