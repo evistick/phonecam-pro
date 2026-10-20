@@ -472,10 +472,21 @@ function attachSocketHandlers(socketServer) {
         otherServer.to(room.id).emit('device-list', { devices: list });
     }
 
-socketServer.on('connection', (socket) => {
-    console.log(`📱 Client connected: ${socket.id}`);
-    let currentRoom = null;
-    let clientRole = null;
+    socketServer.on('connection', (socket) => {
+        console.log(`📱 Client connected: ${socket.id}`);
+        let currentRoom = null;
+        let clientRole = null;
+
+        // App nativa (puerto HTTP): si hay una sola sala activa, se la mandamos
+        // para que entre sola, sin escanear el QR. Solo a quien lo pide con el
+        // flag 'native' en el handshake.
+        if (socketServer === ioHttp && socket.handshake.auth && socket.handshake.auth.native) {
+            if (rooms.size === 1) {
+                const room = rooms.values().next().value;
+                socket.emit('auto-join', { roomId: room.id, key: room.secret });
+            }
+        }
+
 
     // Create a new room
     socket.on('create-room', (callback) => {

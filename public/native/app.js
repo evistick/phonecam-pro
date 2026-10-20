@@ -20,9 +20,6 @@
         roomKey: null,
         serverUrl: null,
         stream: null,
-        scannerStream: null,
-        isScanning: false,
-        scanAnimationId: null,
         audioContext: null,
         gainNode: null,
 facingMode: 'environment', // 'user' or 'environment'
@@ -43,7 +40,6 @@ facingMode: 'environment', // 'user' or 'environment'
         orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
         blackout: false,
         beautyOn: false,
-        scanRetryTimer: null,
         camRetryTimer: null,
         connectTimer: null,
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
@@ -53,11 +49,6 @@ facingMode: 'environment', // 'user' or 'environment'
     const $ = (sel) => document.querySelector(sel);
     const connectScreen = $('#connect-screen');
     const cameraScreen = $('#camera-screen');
-    const scannerContainer = $('#scanner-container');
-    const manualContainer = $('#manual-container');
-    const scannerVideo = $('#scanner-video');
-    const scannerCanvas = $('#scanner-canvas');
-    const roomInput = $('#room-input');
     const connectBtn = $('#connect-btn');
     const connectStatus = $('#connect-status');
     const localVideo = $('#local-video');
@@ -101,7 +92,6 @@ facingMode: 'environment', // 'user' or 'environment'
 
         if (roomFromUrl) {
             if (keyFromUrl) state.roomKey = keyFromUrl;
-            roomInput.value = roomFromUrl;
             state.roomId = roomFromUrl.toUpperCase();
             connect();
         } else {
@@ -111,37 +101,26 @@ facingMode: 'environment', // 'user' or 'environment'
             if (prev && prev.room) {
                 state.roomId = prev.room;
                 if (prev.key) state.roomKey = prev.key;
-                roomInput.value = prev.room;
                 showStatus('Reconectando a la sesión anterior...', '');
                 connect();
+            } else if (savedServer) {
+                // App nativa: sin QR. Se conecta y el servidor manda la sala
+                // activa con 'auto-join' para entrar sola.
+                showStatus('Conectando a tu PC...', '');
+                connect();
             } else {
-                // Siempre arrancar en el escáner de QR. La conexión se decide al
-                // escanear el QR del PC o al seleccionar el iPhone desde el desktop.
-                startQRScanner();
+                // Primer uso: hay que decirle la IP del PC una vez.
+                showStatus('Ingresa la IP de tu PC', '');
             }
         }
 
         // Event listeners
         connectBtn.addEventListener('click', () => connect());
-        roomInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') connect();
-        });
-        roomInput.addEventListener('input', () => {
-            roomInput.value = roomInput.value.toUpperCase();
-        });
-
-        // Switch between Scanner and Manual Code
-        $('#btn-toggle-manual').addEventListener('click', () => {
-            stopQRScanner();
-            scannerContainer.style.display = 'none';
-            manualContainer.style.display = 'block';
-        });
-
-        $('#btn-back-scanner').addEventListener('click', () => {
-            manualContainer.style.display = 'none';
-            scannerContainer.style.display = 'flex';
-            startQRScanner();
-        });
+        if (serverInput) {
+            serverInput.addEventListener('keypress', (e) => {
+                if (e.key === 'Enter') connect();
+            });
+        }
 
         // Camera controls
         $('#btn-switch-camera').addEventListener('click', switchCamera);
@@ -223,11 +202,6 @@ facingMode: 'environment', // 'user' or 'environment'
 
         // iOS: getUserMedia requiere un toque del usuario para mostrar el prompt de permiso.
         // Si el intento inicial (sin gesto) se queda sin frames, el usuario toca y reintenta.
-        $('#scan-retry-btn').addEventListener('click', () => {
-            stopQRScanner();
-            hideScanRetry();
-            startQRScanner();
-        });
         $('#cam-retry-btn').addEventListener('click', () => {
             hideCamRetry();
             if (state.stream) { try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ } }
@@ -277,26 +251,10 @@ facingMode: 'environment', // 'user' or 'environment'
         document.addEventListener('dblclick', (e) => e.preventDefault());
     }
 
-    // ─── Real-Time QR Scanner ───────────────────────────────
+    // ─── Cámara ─────────────────────────────────────────────
     // iOS/WKWebView: getUserMedia necesita un gesto del usuario para mostrar el
     // prompt de permiso. Si el arranque (sin gesto) no produce frames, se ofrece
     // un botón de toque que reintenta la cámara.
-    function hideScanRetry() {
-        const ov = $('#scan-retry-overlay');
-        if (ov) ov.style.display = 'none';
-        if (state.scanRetryTimer) {
-            clearTimeout(state.scanRetryTimer);
-            state.scanRetryTimer = null;
-        }
-    }
-
-    function showScanRetry(msg) {
-        const lb = $('#scan-retry-msg');
-        if (lb) lb.textContent = msg || 'Toca para activar la cámara';
-        const ov = $('#scan-retry-overlay');
-        if (ov) ov.style.display = 'flex';
-    }
-
     function hideCamRetry() {
         const ov = $('#cam-retry-overlay');
         if (ov) ov.style.display = 'none';
@@ -313,171 +271,16 @@ facingMode: 'environment', // 'user' or 'environment'
         if (ov) ov.style.display = 'flex';
     }
 
-    async function startQRScanner() {
-        if (state.isScanning) return;
-        state.isScanning = true;
-        hideScanRetry();
-        if (state.scanAnimationId) {
-            cancelAnimationFrame(state.scanAnimationId);
-            state.scanAnimationId = null;
-        }
-
-        // Vigilancia de salud programada ANTES de getUserMedia: en iOS esa promesa
-        // puede quedar colgada hasta que el usuario toque (sin gesto no se muestra
-        // el prompt de permiso). El timer debe dispararse igual para ofrecer el botón.
-        state.scanRetryTimer = setTimeout(() => {
-            if (!state.isScanning) return;
-            if (!scannerVideo.videoWidth || scannerVideo.readyState < scannerVideo.HAVE_ENOUGH_DATA) {
-                showScanRetry('Toca para activar la cámara y escanear el QR');
-            }
-        }, 2500);
-
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: {
-                    facingMode: 'environment',
-                    width: { ideal: 1280 },
-                    height: { ideal: 720 }
-                },
-                audio: false
-            });
-
-            // Si lo cancelaron mientras esperábamos el permiso, no usar el stream.
-            if (!state.isScanning) {
-                try { stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
-                return;
-            }
-            if (state.scannerStream) {
-                try { state.scannerStream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
-            }
-            state.scannerStream = stream;
-
-            scannerVideo.srcObject = state.scannerStream;
-            scannerVideo.setAttribute('playsinline', 'true');
-            await scannerVideo.play();
-
-            if (!state.isScanning) return;
-            scanQRCodeFrame();
-        } catch (err) {
-            console.warn('Scanner camera error:', err);
-            // Mantener la pantalla del escáner y reintentar con un toque.
-            // La opción de código manual sigue disponible debajo.
-            showScanRetry('Se necesita el permiso de la cámara para escanear el QR');
-        }
-    }
-
-    function stopQRScanner() {
-        state.isScanning = false;
-        hideScanRetry();
-        if (state.scanAnimationId) {
-            cancelAnimationFrame(state.scanAnimationId);
-            state.scanAnimationId = null;
-        }
-        if (state.scannerStream) {
-            state.scannerStream.getTracks().forEach(t => t.stop());
-            state.scannerStream = null;
-        }
-    }
-
-    // Vuelve a la pantalla de escáner / ingreso manual y detiene cualquier
-    // cámara que haya quedado activa tras una conexión fallida.
+    // Vuelve a la pantalla de conexión y detiene cualquier cámara que haya
+    // quedado activa tras una conexión fallida.
     function returnToConnect() {
-        stopQRScanner();
         if (state.stream) {
             try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
             state.stream = null;
         }
+        hideCamRetry();
         cameraScreen.classList.remove('active');
         connectScreen.classList.add('active');
-        manualContainer.style.display = 'none';
-        scannerContainer.style.display = 'flex';
-    }
-
-    function scanQRCodeFrame() {
-        if (!state.isScanning) return;
-
-        if (scannerVideo.readyState === scannerVideo.HAVE_ENOUGH_DATA) {
-            hideScanRetry();
-            const canvas = scannerCanvas;
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-            canvas.width = scannerVideo.videoWidth;
-            canvas.height = scannerVideo.videoHeight;
-
-            ctx.drawImage(scannerVideo, 0, 0, canvas.width, canvas.height);
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-            if (typeof jsQR !== 'undefined') {
-                const code = jsQR(imageData.data, imageData.width, imageData.height, {
-                    inversionAttempts: 'attemptBoth'
-                });
-
-                if (code && code.data) {
-                    console.log('🎯 QR Code detected:', code.data);
-                    handleScannedQR(code.data);
-                    return;
-                }
-            }
-        }
-
-        state.scanAnimationId = requestAnimationFrame(scanQRCodeFrame);
-    }
-
-    function handleScannedQR(data) {
-        // Haptic feedback & audio beep
-        if ('vibrate' in navigator) {
-            navigator.vibrate([80, 40, 80]);
-        }
-
-        stopQRScanner();
-
-        let targetRoom = data.trim();
-        let targetHost = null;
-
-        // Check if QR contains full URL
-        try {
-            if (data.startsWith('http://') || data.startsWith('https://')) {
-                const url = new URL(data);
-                const roomParam = url.searchParams.get('room');
-                const keyParam = url.searchParams.get('key');
-                if (roomParam) {
-                    targetRoom = roomParam.toUpperCase();
-                }
-                if (keyParam) state.roomKey = keyParam;
-                // La app nativa va siempre por HTTP (sin el lío del certificado
-                // autofirmado). Si el QR ya trae puerto HTTP se respeta; si es el
-                // QR de navegador (HTTPS) se usa el puerto HTTP de la app.
-                targetHost = (url.protocol === 'http:' && url.port)
-                    ? `http://${url.hostname}:${url.port}`
-                    : `http://${url.hostname}:${NATIVE_HTTP_PORT}`;
-            }
-        } catch (e) {}
-
-        state.roomId = targetRoom.toUpperCase();
-        roomInput.value = state.roomId;
-
-        if (targetHost) {
-            // Connect directly to the server from the QR code (no web navigation)
-            state.serverUrl = targetHost;
-            localStorage.setItem('lensvia-server', targetHost);
-            connect();
-            return;
-        }
-
-        connect();
-    }
-
-    // ─── Connection ─────────────────────────────────────────
-    function normalize(server) {
-        server = server.trim();
-        if (!server) return null;
-        if (!server.startsWith('http://') && !server.startsWith('https://')) {
-            server = 'http://' + server;
-        }
-        if (!/:\d+/.test(server.split('://')[1])) {
-            server += ':' + NATIVE_HTTP_PORT;
-        }
-        return server.replace(/\/+$/, '');
     }
 
     // ─── Device identity (para "buscar dispositivos en la red") ─
@@ -553,16 +356,35 @@ facingMode: 'environment', // 'user' or 'environment'
         return { room: text.toUpperCase(), key: state.roomKey || '' };
     }
 
-    function connect(explicitRoom) {
-        stopQRScanner();
+    // Entra a la sala actual y, si todo va bien, enciende la cámara.
+    function joinRoom() {
+        state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (response) => {
+            if (response.error) {
+                const sinClave = response.code === 'NEED_KEY';
+                showStatus(sinClave
+                    ? 'Código incorrecto. Revisa la sala en el PC.'
+                    : 'Sala no encontrada. Revisa la sala en el PC.', 'error');
+                connectBtn.disabled = false;
+                returnToConnect();
+                try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) { /* noop */ }
+                try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) { /* noop */ }
+                try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
+                return;
+            }
+            showStatus('Conectado, iniciando cámara...', 'success');
+            startCamera();
+            registerDevice();
+        });
+    }
 
-        const parsed = splitRoomAndKey(explicitRoom || roomInput.value || state.roomId || '');
+    function connect(explicitRoom) {
+        const parsed = splitRoomAndKey(explicitRoom || state.roomId || '');
         const room = parsed.room;
-        if (!room) {
-            showStatus('Ingresa el código de sala', 'error');
-            return;
+        if (room) {
+            state.roomKey = parsed.key || null;
+            state.roomId = room;
+            saveRoom(room, state.roomKey);
         }
-        state.roomKey = parsed.key || null;
 
         // Prefer the IP typed in manual mode; otherwise fall back to the QR/saved server.
         const manualIp = document.getElementById('server-input')?.value.trim();
@@ -574,17 +396,15 @@ facingMode: 'environment', // 'user' or 'environment'
         }
 
         if (!serverUrl) {
-            showStatus('Primero escanea el QR o ingresa la IP del PC', 'error');
+            showStatus('Ingresa la IP de tu PC', 'error');
             return;
         }
 
         localStorage.setItem('lensvia-server', serverUrl);
         state.serverUrl = serverUrl;
 
-        state.roomId = room;
         showStatus('Conectando...', '');
         connectBtn.disabled = true;
-        saveRoom(room, state.roomKey);
 
         // Evita sockets duplicados si se llama dos veces seguidas
         if (state.socket) {
@@ -595,7 +415,10 @@ facingMode: 'environment', // 'user' or 'environment'
             } catch (e) {}
         }
 
+        // 'native' le dice al servidor que es la app: si hay una sala activa se la
+        // manda con 'auto-join' para entrar sola, sin escanear el QR.
         state.socket = io(serverUrl, {
+            auth: { native: true },
             transports: ['websocket', 'polling'],
             reconnection: true,
             reconnectionAttempts: LENSVIA.RECONNECT.MAX_ATTEMPTS,
@@ -616,35 +439,27 @@ facingMode: 'environment', // 'user' or 'environment'
             console.log('🔌 Socket connected');
             if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
             registerDevice();
-            state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (response) => {
-                if (response.error) {
-                    const sinClave = response.code === 'NEED_KEY';
-                    showStatus(sinClave
-                        ? 'Código incorrecto. Escanea el QR o teclea "CÓDIGO clave".'
-                        : 'Sala no encontrada. Verifica el código.', 'error');
-                    connectBtn.disabled = false;
-                    // No quedarse en una pantalla de cámara negra: volver al escáner/manual
-                    // y limpiar la sala guardada que ya no existe.
-                    returnToConnect();
-                    try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) { /* noop */ }
-                    try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) { /* noop */ }
-                    try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
-                    startQRScanner();
-                    return;
-                }
-                showStatus('Conectado, iniciando cámara...', 'success');
-                startCamera();
-                registerDevice();
-            });
+            if (!state.roomId) {
+                // Sin sala todavía: esperar a que el servidor mande la activa.
+                showStatus('Buscando la sala del PC...', '');
+                return;
+            }
+            joinRoom();
+        });
+
+        // El servidor manda la sala activa cuando la app se abre sin QR.
+        state.socket.on('auto-join', (data) => {
+            if (state.roomId || !data || !data.roomId) return;
+            state.roomId = String(data.roomId).toUpperCase();
+            state.roomKey = data.key || null;
+            saveRoom(state.roomId, state.roomKey);
+            showStatus('Sala encontrada, iniciando cámara...', 'success');
+            joinRoom();
         });
 
         state.socket.on('connect_error', () => {
             showStatus('Error de conexión al servidor', 'error');
             connectBtn.disabled = false;
-            // Back to the scanner so the user can retry
-            manualContainer.style.display = 'none';
-            scannerContainer.style.display = 'flex';
-            startQRScanner();
         });
 
         state.socket.on('disconnect', () => {
@@ -678,12 +493,12 @@ facingMode: 'environment', // 'user' or 'environment'
             }
             state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (res) => {
                 if (res && res.error) {
-                    // La sala ya no existe (servidor reiniciado): volver a escanear
+                    // La sala ya no existe (servidor reiniciado): volver a la espera
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_TS_KEY); } catch (e) {}
+                    showStatus('La sala ya no existe. Abre Lensvia en el PC y vuelve a entrar.', 'error');
                     returnToConnect();
-                    startQRScanner();
                     return;
                 }
                 if (state.stream) {
@@ -1561,12 +1376,6 @@ facingMode: 'environment', // 'user' or 'environment'
     function showStatus(msg, type) {
         connectStatus.textContent = msg;
         connectStatus.className = 'status-msg ' + (type || '');
-        // Also show on the scanner screen so the user gets feedback
-        const scannerStatus = document.getElementById('scanner-status');
-        if (scannerStatus) {
-            scannerStatus.textContent = msg;
-            scannerStatus.className = 'status-msg ' + (type || '');
-        }
     }
 
     function disconnect() {
@@ -1588,11 +1397,6 @@ facingMode: 'environment', // 'user' or 'environment'
         connectScreen.classList.add('active');
         connectBtn.disabled = false;
         showStatus('Desconectado', '');
-
-        // Re-enable scanner
-        manualContainer.style.display = 'none';
-        scannerContainer.style.display = 'flex';
-        startQRScanner();
     }
 
     // ─── Keep Awake & Lifecycle ─────────────────────────────

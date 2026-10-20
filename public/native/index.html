@@ -13,49 +13,11 @@
 <body>
     <!-- Connection Screen -->
     <div id="connect-screen" class="screen active">
-        <!-- Mode: QR Scanner Viewfinder -->
-        <div id="scanner-container" class="scanner-view">
-            <video id="scanner-video" autoplay playsinline muted></video>
-            <canvas id="scanner-canvas" style="display:none;"></canvas>
-            <div class="scanner-dim"></div>
-            <div id="scan-retry-overlay" class="retry-overlay" style="display:none;">
-                <button id="scan-retry-btn" class="retry-btn">🔘 Tocar para activar la cámara</button>
-                <p id="scan-retry-msg" class="retry-msg">Se necesita tu permiso para usar la cámara del iPhone</p>
-            </div>
-
-            <div class="scanner-overlay">
-                <div class="scanner-header">
-                    <div class="app-badge">📸 Lensvia</div>
-                    <p class="scan-hint">Apunta con tu iPhone al código QR de la pantalla del PC</p>
-                </div>
-
-                <div class="viewfinder-box">
-                    <div class="viewfinder-corner top-left"></div>
-                    <div class="viewfinder-corner top-right"></div>
-                    <div class="viewfinder-corner bottom-left"></div>
-                    <div class="viewfinder-corner bottom-right"></div>
-                    <div class="scanner-laser"></div>
-                </div>
-
-                <div class="scanner-footer">
-                    <div id="scanner-status" class="status-msg"></div>
-                    <button id="btn-toggle-manual" class="btn-glass">
-                        <span>⌨️</span> Ingresar código manual
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Mode: Manual Code Input -->
-        <div id="manual-container" class="connect-container" style="display:none;">
+        <div id="manual-container" class="connect-container">
             <div class="app-icon">📸</div>
             <h1>Lensvia</h1>
             <p class="subtitle">Conecta tu iPhone al PC</p>
-
-            <div class="input-group">
-                <label for="room-input">Código de Sala (6 letras)</label>
-                <input type="text" id="room-input" placeholder="Ej: ABC123" maxlength="6" autocomplete="off" spellcheck="false">
-            </div>
+            <p class="hint">La sala se detecta sola al conectar</p>
 
             <div class="input-group">
                 <label for="server-input">IP de tu PC</label>
@@ -64,10 +26,6 @@
 
             <button id="connect-btn" class="btn-primary">
                 <span class="btn-icon">🔗</span> Conectar
-            </button>
-
-            <button id="btn-back-scanner" class="btn-secondary-link">
-                <span>📷</span> Volver a escanear QR
             </button>
 
             <div id="connect-status" class="status-msg"></div>
@@ -254,9 +212,6 @@
         </div>
     </div>
 
-    <!-- Audio feedback on QR scan -->
-    <audio id="beep-sound" preload="auto" src="data:audio/wav;base64,UklGRl9vT19XQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YU"></audio>
-
     <!-- Black screen mode overlay (Camo-style screen off) -->
     <div id="blackout-overlay" style="display:none;">
         <span id="blackout-tap">Toque para reactivar</span>
@@ -264,7 +219,6 @@
 
     <script src="socket.io.js"></script>
     <script src="constants.js"></script>
-    <script src="jsQR.js"></script>
     <script src="webrtc.js"></script>
     <script type="module" src="vendor/mediapipe/boot.js"></script>
     <script src="beauty.js"></script>
