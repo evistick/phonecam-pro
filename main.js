@@ -6,6 +6,12 @@
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, desktopCapturer } = require('electron');
 const path = require('path');
 
+// La CA y el certificado del servidor viven en la carpeta de datos de la app
+// (%APPDATA%\Lensvia\certs): el directorio de instalación suele ser de solo
+// lectura (Program Files) y así la app instalada y el desarrollo comparten la
+// MISMA CA, que es lo que hace que el iPhone solo tenga que confiar una vez.
+process.env.LENSVIA_CERT_DIR = path.join(app.getPath('appData'), 'Lensvia', 'certs');
+
 const { startServer, getPort, getProtocol, LOCAL_IP } = require('./server');
 
 // Prevent Windows GPU process crashes on various hardware configurations.
@@ -26,6 +32,18 @@ function isLocalUrl(url) {
         return false;
     }
 }
+
+// Solo se acepta el certificado de la CA que genera el propio Lensvia para su
+// servidor local. Antes se ignoraba el error de TODAS las URLs, lo que
+// desactiva la protección TLS también frente a sitios externos.
+app.on('certificate-error', (event, webContents, url, error, certificate, callback) => {
+    if (isLocalUrl(url)) {
+        event.preventDefault();
+        callback(true);
+        return;
+    }
+    callback(false);
+});
 
 let mainWindow = null;
 let isAlwaysOnTop = false;

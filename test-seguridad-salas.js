@@ -13,6 +13,11 @@ const path = require('path');
 const http = require('http');
 const { io: ioClient } = require(path.join(__dirname, 'node_modules', 'socket.io-client'));
 
+// Las pruebas hablan HTTP directo contra el servidor principal; en producción
+// ese puerto va por HTTPS con la CA local. Con esta variable el servidor se
+// levanta en HTTP solo para la prueba (mismas rutas y misma señalización).
+process.env.LENSVIA_HTTP_ONLY = '1';
+
 const { startServer, getPort } = require('./server');
 
 // El servidor puede cambiar de puerto si el 3000 está ocupado (por ejemplo si

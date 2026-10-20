@@ -76,6 +76,15 @@
         // autoriza a este teléfono a entrar; sin ella el servidor lo rechaza.
         const keyFromUrl = params.get('key');
 
+        // Si la página se abrió por HTTP y el certificado todavía no es de
+        // confianza, la cámara no arrancaría (getUserMedia exige un origen
+        // seguro). Se muestra la guía de dos pasos; en cuanto el perfil se
+        // instala y se confía, la página salta sola al HTTPS.
+        if (window.LENSVIA_NEEDS_TRUST) {
+            showTrustScreen(params);
+            return;
+        }
+
         if (roomFromUrl) {
             // Caso normal: el QR del PC trae sala y clave, así que se entra
             // directo a la cámara (iOS pedirá permiso de cámara y micrófono).
@@ -282,6 +291,44 @@
             const key = localStorage.getItem(LAST_KEY_KEY) || '';
             return { room, key };
         } catch (e) { return null; }
+    }
+
+    // ─── Pantalla de confianza del certificado ──────────────
+    // El QR abre la página por HTTP (para que Safari no enseñe la pantalla de
+    // "sitio no seguro"). Si el certificado del PC todavía no es de confianza,
+    // la cámara no arrancaría: aquí se guía en dos pasos y, en cuanto el
+    // certificado es válido, se salta solo al HTTPS conservando sala y clave.
+    function showTrustScreen(params) {
+        const screen = $('#trust-screen');
+        const hint = $('#trust-hint');
+        if (!screen) return;
+        screen.style.display = 'flex';
+
+        const room = (params.get('room') || state.roomId || '').toUpperCase();
+        // La misma página por HTTPS, con la sala y la clave que trae el QR.
+        const secureUrl = () => window.LENSVIA_HTTPS_URL
+            || `https://${location.hostname}:3000${location.pathname}${location.search}`;
+
+        // La descarga va por HTTP: por HTTPS Safari avisaría del certificado
+        // justo al intentar bajar el perfil.
+        const install = $('#trust-install');
+        if (install) install.href = `${location.origin}/Lensvia-Trust.mobileconfig`;
+
+        const open = $('#trust-open');
+        if (open) open.addEventListener('click', () => { location.href = secureUrl(); });
+
+        // Si el certificado ya es de confianza, el iframe de /trust-check avisa
+        // al padre y la página se redirige sola al HTTPS (lo monta el script
+        // del <head>). Si a los pocos segundos seguimos aquí, es que no lo es.
+        if (hint) {
+            hint.textContent = room ? `Sala ${room}. Comprobando el certificado…`
+                : 'Comprobando el certificado…';
+            setTimeout(() => {
+                if (screen.style.display !== 'none') {
+                    hint.textContent = 'El certificado todavía no es de confianza: completa los dos pasos de arriba.';
+                }
+            }, 3500);
+        }
     }
 
     // ─── Connection ─────────────────────────────────────────

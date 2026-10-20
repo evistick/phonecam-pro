@@ -3,6 +3,39 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0, viewport-fit=cover">
+    <script>
+        // La cámara en un navegador SOLO funciona sobre HTTPS. El QR apunta a
+        // HTTP a propósito: así Safari nunca muestra la pantalla de "sitio no
+        // seguro" al escanear. Aquí se comprueba si el certificado del PC ya es
+        // de confianza y, si lo es, se salta al HTTPS conservando la sala
+        // (?room=) y su clave (?key=). Si no lo es, la página sigue cargando y
+        // app.js muestra la guía de dos pasos (instalar perfil y activar la
+        // confianza) en lugar de dejar al usuario en un callejón sin salida.
+        (function () {
+            if (location.protocol !== 'http:' || !location.hostname) return;
+            window.LENSVIA_NEEDS_TRUST = true;
+            var target = null;
+            fetch('/api/port', { cache: 'no-store' })
+                .then(function (r) { return r.json(); })
+                .then(function (info) {
+                    var port = info && info.port ? info.port : 3000;
+                    target = 'https://' + location.hostname + ':' + port + location.pathname + location.search;
+                    window.LENSVIA_HTTPS_URL = target;
+                    // /trust-check solo avisa al padre si el certificado es de
+                    // confianza; si no lo es el iframe ni llega a cargarse.
+                    var frame = document.createElement('iframe');
+                    frame.style.display = 'none';
+                    frame.src = 'https://' + location.hostname + ':' + port + '/trust-check';
+                    window.addEventListener('message', function (ev) {
+                        if (ev.data && ev.data.lensviaTrust === 'ok' && target) {
+                            location.replace(target);
+                        }
+                    });
+                    document.documentElement.appendChild(frame);
+                })
+                .catch(function () { /* sin red: app.js mostrará el aviso */ });
+        })();
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Lensvia">
@@ -14,6 +47,44 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <!-- Pantalla de confianza del certificado. Solo aparece si el QR se abrió
+         por HTTP y el certificado del PC todavía no es de confianza (Safari no
+         daría la cámara). Guía en dos pasos; en cuanto el certificado es
+         válido la propia página salta sola al HTTPS. -->
+    <div id="trust-screen" class="trust-screen" style="display:none;">
+        <div class="trust-card">
+            <div class="trust-icon">🔐</div>
+            <h1>Confía en tu PC</h1>
+            <p class="trust-lead">Para que Safari permita la cámara, el iPhone
+                tiene que conocer el certificado de tu PC. Es un minuto y solo
+                una vez por PC.</p>
+
+            <div class="trust-step">
+                <span class="trust-num">1</span>
+                <div class="trust-body">
+                    <strong>Instala el perfil</strong>
+                    <p>Pulsa el botón y acepta la descarga.</p>
+                    <a id="trust-install" class="trust-btn primary" href="#">⬇️ Instalar perfil</a>
+                </div>
+            </div>
+
+            <div class="trust-step">
+                <span class="trust-num">2</span>
+                <div class="trust-body">
+                    <strong>Activa la confianza</strong>
+                    <p><em>Ajustes › General › VPN y gestión de dispositivos</em>
+                        → instala el perfil.<br>
+                        Luego <em>Ajustes › General › Información › Ajustes de
+                        confianza de certificados</em> → activa <strong>Lensvia
+                        Root CA</strong>.</p>
+                    <button id="trust-open" class="trust-btn">✅ Ya lo hice → abrir la cámara</button>
+                </div>
+            </div>
+
+            <p id="trust-hint" class="trust-hint">Comprobando el certificado…</p>
+        </div>
+    </div>
+
     <!-- Pantalla de espera / errores -->
     <div id="connect-screen" class="screen active">
         <div class="connect-container">

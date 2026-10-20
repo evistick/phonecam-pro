@@ -1,8 +1,0 @@
-Quita el cartel "Toca para activar la cámara"
-
-Ese cartel era nuestro, no el prompt real de Safari/Apple para permitir
-la cámara y el micrófono, y podía confundirse con él. Lo elimino de la
-web y de la app nativa; si la cámara no se abre, ahora solo se muestra
-un mensaje de texto en la barra de estado, sin botón de reintentar.
-
-Instalador del escritorio reconstruido.

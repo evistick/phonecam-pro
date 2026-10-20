@@ -22,3 +22,7 @@ xcuserdata/
 # OS
 .DS_Store
 Thumbs.db
+
+# Certificados locales de desarrollo (la CA real vive en %APPDATA%\Lensvia\certs)
+certs/
+

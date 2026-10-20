@@ -5,6 +5,7 @@
 
 const express = require('express');
 const http = require('http');
+const https = require('https');
 const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
@@ -67,11 +68,51 @@ function getServerIP() {
 const LOCAL_IP = bestLocalIP();
 
 // ─── Servidor ─────────────────────────────────────────────────
-// Todo va por HTTP: no hay certificado ni CA, así que no aparece ningún aviso
-// de "la conexión no es privada" en el navegador ni al escanear el QR.
-// (La cámara en el navegador de iPhone exige HTTPS de confianza, por eso el
-// camino del iPhone es la app nativa, que funciona por HTTP.)
-const server = http.createServer(app);
+// La cámara en el navegador del iPhone SOLO funciona en un origen HTTPS de
+// confianza. El QR abre la página por HTTP (para que Safari no enseñe el aviso
+// de "sitio no seguro"); la propia página comprueba si el certificado ya es de
+// confianza y salta sola al HTTPS. La CA se instala una vez con un perfil
+// (.mobileconfig) y el servidor firma su certificado con ella.
+const certsDir = require('./certs').getCertsDir();
+let caInfo = null;
+let certInfo = null;
+let certIp = null;
+
+function certIps() {
+    const ips = [getServerIP(), ...getLocalIPs().map(i => i.addr)];
+    return [...new Set(ips.filter(Boolean))];
+}
+
+function loadCertificates() {
+    try {
+        const { ensureCa, ensureServerCert } = require('./certs');
+        caInfo = ensureCa(certsDir);
+        certInfo = ensureServerCert(certsDir, caInfo, certIps());
+        certIp = getServerIP();
+        return certInfo;
+    } catch (e) {
+        console.warn('[certs] no se pudo preparar el certificado:', e.message);
+        return null;
+    }
+}
+
+const HTTP_ONLY = process.env.LENSVIA_HTTP_ONLY === '1';
+let server;
+if (!HTTP_ONLY) {
+    const cert = loadCertificates();
+    if (cert) {
+        server = https.createServer({ key: cert.keyPem, cert: cert.certPem }, app);
+        console.log('🔒 HTTPS activo (certificado firmado por la CA de Lensvia)');
+    }
+}
+if (!server) {
+    server = http.createServer(app);
+    console.log('⚠️  Modo HTTP (la cámara del navegador móvil no funcionará)');
+}
+
+function getProtocol() {
+    return server instanceof https.Server ? 'https' : 'http';
+}
 
 // ─── Socket.IO ─────────────────────────────────────────────────
 // CORS restringido: solo se acepta el origen de esta misma máquina (la app
@@ -178,6 +219,50 @@ app.get('/obs/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'obs', 'index.html'));
 });
 
+// Perfil de confianza para iOS: instala la CA de Lensvia en el móvil para que
+// Safari acepte el HTTPS del servidor local (sin esto, la cámara no arranca
+// en el navegador del iPhone). Se sirve por HTTP desde la LAN porque el perfil
+// tiene que descargarlo el propio iPhone sin avisos de certificado.
+app.get('/Lensvia-Trust.mobileconfig', (req, res) => {
+    if (!caInfo) {
+        return res.status(503).send('La CA de Lensvia aún no está lista');
+    }
+    const { buildMobileConfig } = require('./certs');
+    res.set('Content-Type', 'application/x-apple-aspen-config');
+    res.set('Content-Disposition', 'attachment; filename="Lensvia-Trust.mobileconfig"');
+    res.send(buildMobileConfig(caInfo.caCert));
+});
+
+// URL y QR del perfil de confianza (el escritorio y la página móvil pueden
+// ofrecerlo sin tener que teclear nada).
+app.get('/api/trust', localOnly, async (req, res) => {
+    if (!caInfo) {
+        return res.status(503).json({ error: 'La CA de Lensvia aún no está lista' });
+    }
+    try {
+        const ip = getServerIP();
+        const url = `http://${ip}:${HTTP_PORT}/Lensvia-Trust.mobileconfig`;
+        const qr = await QRCode.toDataURL(url, { width: 220, margin: 2 });
+        res.json({ url, qr });
+    } catch (err) {
+        res.status(500).json({ error: 'No se pudo generar el QR' });
+    }
+});
+
+// Comprobación de confianza del certificado. La página móvil (que se abre por
+// HTTP) carga esto en un iframe; si el certificado ya es de confianza el iframe
+// carga y avisa al padre, que salta solo al HTTPS. Si no lo es, el iframe falla
+// en silencio y la página muestra los pasos para instalar el perfil.
+app.get('/trust-check', (req, res) => {
+    // Sin esta cabecera no deja embeber el iframe desde el origen HTTP.
+    res.removeHeader('X-Frame-Options');
+    res.type('html').send(
+        '<!doctype html><meta charset="utf-8"><title>Lensvia</title>' +
+        '<script>try{parent.postMessage({lensviaTrust:"ok"},"*")}catch(e){}</script>' +
+        '<body style="font:13px system-ui;color:#666;margin:12px">Certificado correcto</body>'
+    );
+});
+
 // QR Code API
 app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     const room = req.params.room;
@@ -187,8 +272,10 @@ app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     // La IP se recalcula en vivo para que refleje la red actual.
     const ip = getServerIP();
     const key = rooms.get(room) ? rooms.get(room).secret : '';
-    // Todo el mundo entra por HTTP: no hay certificado que avise a nadie.
-    // La app nativa del iPhone usa el puerto auxiliar; el navegador usa este.
+    // El QR abre el puerto HTTP auxiliar a propósito: así Safari nunca enseña
+    // el aviso de "sitio no seguro". La página móvil comprueba el certificado
+    // y salta sola al HTTPS (con la misma sala y clave) cuando ya es de
+    // confianza. La app nativa también usa este mismo puerto HTTP.
     const entryUrl = `http://${ip}:${HTTP_PORT}/mobile/?room=${room}&key=${encodeURIComponent(key)}`;
     try {
         const opts = { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } };
@@ -212,7 +299,7 @@ app.get('/api/info', localOnly, (req, res) => {
         ip: getServerIP(),
         ips: getLocalIPs().map(c => c.addr),
         port: PORT,
-        protocol,
+        protocol: getProtocol(),
         httpPort: HTTP_PORT,
         version: require('./package.json').version
     });
@@ -792,7 +879,7 @@ function findFreePort(start) {
 }
 
 function printBanner() {
-    const protocol = 'http';
+    const protocol = getProtocol();
     const ver = require('./package.json').version;
     const line = '─'.repeat(58);
     console.log('');
@@ -804,13 +891,37 @@ function printBanner() {
     console.log(`  🎬 OBS:     ${protocol}://localhost:${PORT}/obs/`);
     console.log(`├${line}┤`);
     console.log(`  🌐 IP local: ${LOCAL_IP}`);
-    console.log(`  Puerto HTTP: ${HTTP_PORT} (app iPhone) y ${PORT} (desktop/OBS)`);
+    console.log(`  🔌 ${protocol.toUpperCase()} :${PORT}   HTTP para el móvil: :${HTTP_PORT}`);
     console.log(`└${line}┘`);
     console.log('');
 }
 
 function startServer(cb) {
     let started = false;
+
+    // Si el PC cambia de red (y con ella de IP), el certificado firmado deja
+    // de cubrir la nueva IP y el iPhone lo rechaza. Se re-firma con la MISMA
+    // CA (el perfil instalado en el móvil sigue valiendo) y se actualiza el
+    // contexto TLS sin reiniciar el servidor.
+    if (server instanceof https.Server && caInfo) {
+        const watcher = setInterval(() => {
+            const ip = getServerIP();
+            if (ip === certIp) return;
+            try {
+                const { ensureServerCert } = require('./certs');
+                const next = ensureServerCert(certsDir, caInfo, certIps());
+                if (typeof server.setSecureContext === 'function') {
+                    server.setSecureContext({ key: next.keyPem, cert: next.certPem });
+                }
+                certInfo = next;
+                certIp = ip;
+                console.log(`🔄 Certificado actualizado para la nueva IP (${ip})`);
+            } catch (e) {
+                console.warn('[certs] no se pudo actualizar el certificado:', e.message);
+            }
+        }, 30000);
+        if (watcher.unref) watcher.unref();
+    }
 
     // El servidor HTTP de la app iPhone antes no tenía manejador de 'error':
     // si el puerto estaba ocupado, el proceso de Electron moría de golpe.
@@ -880,6 +991,6 @@ module.exports = {
     LOCAL_IP,
     getPort: () => PORT,
     PORT,
-    getProtocol: () => 'http'
+    getProtocol
 };
 

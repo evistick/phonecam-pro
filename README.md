@@ -28,9 +28,11 @@ Dos formas de usar tu iPhone como cámara:
 - **Se construye automáticamente en GitHub Actions** en un runner de macOS (sin necesitar Mac) y genera el archivo `.ipa`.
 - El IPA se instala con **Sideloadly** o **AltStore** usando tu Apple ID.
 
-> En el iPhone el camino es la **app nativa**. Safari no sirve: iOS solo entrega
-> la cámara en páginas HTTPS de confianza pública, y un servidor local no puede
-> tenerla. Por eso todo Lensvia funciona por HTTP y el QR abre la app.
+> La **app nativa** es el camino más directo: iOS le da cámara y micrófono sin
+> instalar nada más. También puedes usar **Safari** con la web móvil: la primera
+> vez hay que instalar el perfil de confianza de Lensvia (un minuto), porque iOS
+> solo entrega la cámara a páginas HTTPS de confianza. El QR abre una página por
+> HTTP sin avisos y ella sola salta al HTTPS cuando el perfil ya está confiado.
 
 ---
 
@@ -38,7 +40,9 @@ Dos formas de usar tu iPhone como cámara:
 
 1. `npm install` (la primera vez).
 2. Doble clic en `Lensvia.vbs` (o `start.bat`, o `npm start`).
-3. En el iPhone abre la app nativa y escanea el QR del panel.
+3. En el iPhone abre la app nativa (entra sola si hay una sala abierta) o escanea
+   el QR desde Safari (la primera vez instala el perfil de confianza que ofrece la
+   propia página).
 
 ---
 
