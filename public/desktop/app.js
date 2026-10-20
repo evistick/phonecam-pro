@@ -687,24 +687,12 @@ state.socket.on('peer-joined', (data) => {
         const tick = () => {
             if (!state.vcamActive || !state.remoteStream) return;
             const t0 = performance.now();
-            state.vcamCtx.filter = outputFilterCSS() || 'none';
-            state.vcamCtx.drawImage(remoteVideo, 0, 0, w, h);
-            state.vcamCtx.filter = 'none';
-            // Cuando el iPhone hace el filtro on-device (dest === 'phone'), la
-            // señal ya llega procesada: la cámara virtual la pasa tal cual, sin
-            // re-suavizar en la PC (evita que el efecto se duplique).
-            if (state.dest === 'phone') {
-                // pasa la señal del iPhone sin procesar
-            } else if (state.beautyEnabled && state.smooth > 0) {
-                detectFaces(state.vcamCanvas);
-                if (state.faceLms && buildSmoothLayer(state.vcamCanvas, w, h)) {
-                    paintSmooth(state.vcamCtx);
-                }
-            } else {
-                smoothSkin(state.vcamCtx, w, h);
-            }
+            // Mismo compositor que la grabación: filtros, croma y overlays.
+            // La cámara virtual NO se refleja (el espejo es solo del preview,
+            // para no cambiar lo que ya ven los usuarios en Teams/Zoom).
+            drawCompositedFrame(state.vcamCanvas, state.vcamCtx, w, h, { mirror: false });
             const img = state.vcamCtx.getImageData(0, 0, w, h);
-            const nv12 = rgbaToNv12(img.data, w, h, state.chromaKey);
+            const nv12 = rgbaToNv12(img.data, w, h, false);
             const dt = performance.now() - t0;
             emaMs = emaMs * 0.85 + dt * 0.15;
             // Si la PC no alcanza el ritmo, baja los fps solo (mínimo 12)
@@ -808,39 +796,6 @@ state.socket.on('peer-joined', (data) => {
     function applyPreviewFilter() {
         remoteVideo.style.filter = outputFilterCSS();
     }
-
-    function smoothSkin(ctx, w, h) {
-        if (!state.beautyEnabled || !state.smooth || !w || !h) return;
-        const sw = Math.max(64, Math.round(w / 4));
-        const sh = Math.max(36, Math.round(h / 4));
-        if (!state.smoothCanvas) {
-            state.smoothCanvas = document.createElement('canvas');
-            state.smoothCtx = state.smoothCanvas.getContext('2d');
-        }
-        if (state.smoothCanvas.width !== sw || state.smoothCanvas.height !== sh) {
-            state.smoothCanvas.width = sw;
-            state.smoothCanvas.height = sh;
-        }
-        const sctx = state.smoothCtx;
-        sctx.filter = 'blur(' + Math.max(1, Math.round(w / 800)) + 'px)';
-        sctx.drawImage(ctx.canvas, 0, 0, sw, sh);
-        sctx.filter = 'none';
-        ctx.save();
-        ctx.globalAlpha = 0.25 + (state.smooth / 100) * 0.5;
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(state.smoothCanvas, 0, 0, w, h);
-        ctx.globalAlpha = 1;
-        if (state.glow > 0) {
-            ctx.globalCompositeOperation = 'screen';
-            ctx.globalAlpha = 0.06 + (state.glow / 100) * 0.13;
-            ctx.drawImage(state.smoothCanvas, 0, 0, w, h);
-        }
-        ctx.globalCompositeOperation = 'soft-light';
-        ctx.globalAlpha = 0.05;
-        ctx.drawImage(state.smoothCanvas, 0, 0, w, h);
-        ctx.restore();
-    }
-
     // ─── Face-Aware Smoothing ───────────────────────────────
     async function ensureFaceDetector() {
         if (state.landmarker) return true;
@@ -1865,33 +1820,8 @@ state.socket.on('peer-joined', (data) => {
         canvas.height = remoteVideo.videoHeight;
         const ctx = canvas.getContext('2d');
 
-        // Apply mirror transforms if active
-        if (state.mirrorH || state.mirrorV) {
-            ctx.translate(
-                state.mirrorH ? canvas.width : 0,
-                state.mirrorV ? canvas.height : 0
-            );
-            ctx.scale(
-                state.mirrorH ? -1 : 1,
-                state.mirrorV ? -1 : 1
-            );
-        }
-
-        ctx.filter = outputFilterCSS() || 'none';
-        ctx.drawImage(remoteVideo, 0, 0);
-        ctx.filter = 'none';
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        if (state.chromaKey) {
-            applyChromaToCanvas(ctx, canvas.width, canvas.height);
-        }
-        if (state.beautyEnabled && state.smooth > 0) {
-            detectFaces(canvas);
-            if (state.faceLms && buildSmoothLayer(canvas, canvas.width, canvas.height)) {
-                paintSmooth(ctx);
-            }
-        } else {
-            smoothSkin(ctx, canvas.width, canvas.height);
-        }
+        // Se captura lo mismo que se ve: espejo, filtros, croma y overlays.
+        drawCompositedFrame(canvas, ctx, canvas.width, canvas.height);
 
         // Download
         const link = document.createElement('a');
@@ -1923,6 +1853,68 @@ state.socket.on('peer-joined', (data) => {
     document.head.appendChild(flashStyle);
 
     // ─── Recording ──────────────────────────────────────────
+    // Dibuja un frame "compuesto" (lo que se ve en el panel) en un canvas:
+    // espejo, filtros, croma y overlays de texto. Se usa para la grabación
+    // y para la cámara virtual, así el vídeo guardado coincide con lo que
+    // ve el usuario (antes se grababa el stream en crudo).
+    function drawCompositedFrame(canvas, ctx, w, h, opts) {
+        const o = opts || {};
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        if (o.mirror !== false) {
+            if (state.mirrorH) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+            if (state.mirrorV) { ctx.translate(0, h); ctx.scale(1, -1); }
+        }
+
+        ctx.filter = outputFilterCSS() || 'none';
+        try { ctx.drawImage(remoteVideo, 0, 0, w, h); } catch (e) { /* frame no listo */ }
+        ctx.filter = 'none';
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+        if (state.chromaKey) {
+            applyChromaToCanvas(ctx, w, h);
+        }
+
+        // Belleza de la PC (si el destino no es el propio móvil).
+        if (state.dest !== 'phone' && state.beautyEnabled && state.smooth > 0) {
+            detectFaces(canvas);
+            if (state.faceLms && buildSmoothLayer(canvas, w, h)) {
+                paintSmooth(ctx);
+            }
+        }
+
+        // Overlays de texto y fecha/hora (antes solo existían en el DOM del
+        // panel: no salían en la grabación).
+        if (o.overlays !== false) drawOverlayText(ctx, w, h);
+        ctx.restore();
+    }
+
+    function drawOverlayText(ctx, w, h) {
+        const textEl = $('#overlay-text');
+        const tsEl = $('#overlay-timestamp');
+        const draw = (el, align) => {
+            if (!el || el.style.display === 'none') return;
+            const txt = (el.textContent || '').trim();
+            if (!txt) return;
+            const size = Math.max(14, Math.round(h / 28));
+            ctx.save();
+            ctx.font = `600 ${size}px Inter, system-ui, sans-serif`;
+            ctx.textBaseline = 'top';
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+            const pad = Math.round(size * 0.35);
+            const metrics = ctx.measureText(txt);
+            const x = align === 'right' ? w - metrics.width - size * 2 : size;
+            const y = size;
+            ctx.fillRect(x - pad, y - pad, metrics.width + pad * 2, size + pad * 2);
+            ctx.fillStyle = '#fff';
+            ctx.fillText(txt, x, y);
+            ctx.restore();
+        };
+        draw(textEl, 'left');
+        draw(tsEl, 'right');
+    }
+
     function toggleRecording() {
         if (state.recording) {
             stopRecording();
@@ -1944,12 +1936,37 @@ state.socket.on('peer-joined', (data) => {
             options.mimeType = 'video/webm';
         }
 
+        // Canvas de composición: lo que se graba es lo que se ve.
+        const srcW = remoteVideo.videoWidth || 1280;
+        const srcH = remoteVideo.videoHeight || 720;
+        const canvas = document.createElement('canvas');
+        canvas.width = srcW;
+        canvas.height = srcH;
+        const ctx = canvas.getContext('2d');
+        const fps = 30;
+        let stream;
         try {
-            state.mediaRecorder = new MediaRecorder(state.remoteStream, options);
+            stream = canvas.captureStream(fps);
         } catch (e) {
             showToast('Error al iniciar grabación', 'error');
             return;
         }
+        // El audio sigue viniendo del móvil (el canvas no lleva sonido).
+        for (const track of state.remoteStream.getAudioTracks()) {
+            try { stream.addTrack(track); } catch (e) { /* noop */ }
+        }
+
+        try {
+            state.mediaRecorder = new MediaRecorder(stream, options);
+        } catch (e) {
+            showToast('Error al iniciar grabación', 'error');
+            return;
+        }
+
+        state.recordCanvas = canvas;
+        state.recordCtx = ctx;
+        state.recordW = srcW;
+        state.recordH = srcH;
 
         state.mediaRecorder.ondataavailable = (event) => {
             if (event.data.size > 0) {
@@ -1958,19 +1975,33 @@ state.socket.on('peer-joined', (data) => {
         };
 
         state.mediaRecorder.onstop = () => {
+            if (state.recordRaf) {
+                cancelAnimationFrame(state.recordRaf);
+                state.recordRaf = null;
+            }
+            state.recordCanvas = null;
+            state.recordCtx = null;
             const blob = new Blob(state.recordedChunks, { type: 'video/webm' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement('a');
             link.download = `lensvia-${Date.now()}.webm`;
             link.href = url;
             link.click();
-            URL.revokeObjectURL(url);
+            // Revocar demasiado pronto cancela la descarga: se espera.
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
             showToast('🎬 Grabación guardada', 'success');
+        };
+
+        const draw = () => {
+            if (!state.recording || !state.recordCtx) return;
+            drawCompositedFrame(state.recordCanvas, state.recordCtx, state.recordW, state.recordH);
+            state.recordRaf = requestAnimationFrame(draw);
         };
 
         state.mediaRecorder.start(1000); // Collect data every second
         state.recording = true;
         state.recordStartTime = Date.now();
+        state.recordRaf = requestAnimationFrame(draw);
 
         // UI
         recordingIndicator.style.display = 'flex';

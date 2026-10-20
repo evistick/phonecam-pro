@@ -86,5 +86,13 @@
 	</dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- Modos en segundo plano: una app de webcam debe poder seguir
+	     transmitiendo con la pantalla bloqueada o mientras el usuario
+	     cambia de app. iOS muestra el indicador verde de "cámara en uso". -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>camera</string>
+		<string>audio</string>
+	</array>
 </dict>
 </plist>

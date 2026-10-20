@@ -970,7 +970,10 @@
 
         const caps = track.getCapabilities ? track.getCapabilities() : {};
         if (!caps.torch) {
+            // En iPhone (Safari) no hay linterna: el boton avisa en vez de
+            // no hacer nada en silencio.
             console.warn('Flash not supported on this lens');
+            showStatus('Este dispositivo no tiene flash controlable', 'error');
             return;
         }
 
