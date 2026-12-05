@@ -8,6 +8,8 @@
 (function () {
     'use strict';
 
+    const LOCK_LANDSCAPE = true;
+
     // ─── State ──────────────────────────────────────────────
     const state = {
         socket: null,
@@ -35,10 +37,11 @@
         reconnecting: false,
         statsVisible: false,
         settingsVisible: false,
-        orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
+        orientation: 'landscape',
         blackout: false,
         beautyOn: false,
         connectTimer: null,
+        lastConnState: 'disconnected',
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
     };
 
@@ -52,15 +55,61 @@
     const connectionLabel = $('#connection-label');
     const batteryLevel = $('#battery-level');
     const resolutionLabel = $('#resolution-label');
+    localVideo.addEventListener('resize', updateResolutionLabel);
     const statsOverlay = $('#stats-overlay');
     const settingsPanel = $('#settings-panel');
     const beautyToggle = $('#beauty-toggle');
     const quickBeautyBtn = $('#btn-quick-beauty');
 
+    // ─── Idioma ─────────────────────────────────────────────
+    // El escritorio añade &lang=xx al QR: esa elección manda y se guarda. Sin
+    // parámetro se usa la última elección o el idioma del sistema.
+    function initI18n() {
+        const i18n = window.LensviaI18n;
+        if (!i18n) return;
+        const paramLang = i18n.normalizeLang(new URLSearchParams(location.search).get('lang'));
+        // El QR del PC elige el idioma la primera vez; si ya se eligió a mano
+        // en este dispositivo, esa elección gana aunque la URL traiga ?lang=.
+        if (paramLang && (!i18n.hasStoredLang() || !i18n.isManualLang())) {
+            i18n.setLang(paramLang);
+        } else {
+            i18n.init();
+        }
+        document.title = i18n.t('mobile.title');
+        buildLangSelect();
+        document.addEventListener('lensvia:langchange', () => {
+            document.title = i18n.t('mobile.title');
+            updateConnectionUI(state.lastConnState || 'disconnected');
+            syncBeautyUI();
+            syncFullscreenUI();
+            syncBlackoutUI();
+        });
+    }
+
+    function buildLangSelect() {
+        const sel = $('#lang-select');
+        const i18n = window.LensviaI18n;
+        if (!sel || !i18n) return;
+        sel.innerHTML = '';
+        i18n.LANGUAGES.forEach((lang) => {
+            const opt = document.createElement('option');
+            opt.value = lang.code;
+            opt.textContent = lang.label;
+            sel.appendChild(opt);
+        });
+        sel.value = i18n.getLang();
+        sel.addEventListener('change', () => i18n.setLang(sel.value, { manual: true }));
+        document.addEventListener('lensvia:langchange', () => { sel.value = i18n.getLang(); });
+    }
+
     // ─── Initialize ─────────────────────────────────────────
     const LAST_ROOM_KEY = 'lensvia-last-room';
 
     function init() {
+        // Idioma antes que nada: la pantalla de confianza y los avisos ya
+        // salen traducidos desde el primer momento. El QR del PC trae ?lang=.
+        initI18n();
+
         // Migración por renombre PhoneCam → Lensvia: conserva sala e ID.
         try {
             if (!localStorage.getItem('lensvia-last-room') && localStorage.getItem('phonecam-last-room')) {
@@ -98,11 +147,11 @@
             if (prev && prev.room) {
                 state.roomId = prev.room;
                 if (prev.key) state.roomKey = prev.key;
-                showStatus('Reconectando a la sesión anterior...', '');
+                showStatus(t('mobile.reconnectPrev'), '');
                 connect();
             } else {
                 // Sin QR ni sesión previa no hay nada que hacer: pide el enlace.
-                showStatus('Escanea el QR del PC para abrir la cámara', '');
+                showStatus(t('mobile.scanQr'), '');
             }
         }
 
@@ -321,11 +370,12 @@
         // al padre y la página se redirige sola al HTTPS (lo monta el script
         // del <head>). Si a los pocos segundos seguimos aquí, es que no lo es.
         if (hint) {
-            hint.textContent = room ? `Sala ${room}. Comprobando el certificado…`
-                : 'Comprobando el certificado…';
+            hint.textContent = room
+                ? t('trust.checkingRoom', { room: room })
+                : t('trust.checking');
             setTimeout(() => {
                 if (screen.style.display !== 'none') {
-                    hint.textContent = 'El certificado todavía no es de confianza: completa los dos pasos de arriba.';
+                    hint.textContent = t('trust.notTrusted');
                 }
             }, 3500);
         }
@@ -345,14 +395,14 @@
         const parsed = splitRoomAndKey(explicitRoom || state.roomId || '');
         const room = parsed.room;
         if (!room) {
-            showStatus('Escanea el QR del PC para abrir la cámara', 'error');
+            showStatus(t('mobile.scanQr'), 'error');
             return;
         }
         state.roomKey = parsed.key || null;
 
         state.roomId = room;
         saveRoom(room, state.roomKey);
-        showStatus('Conectando...', '');
+        showStatus(t('mobile.connecting'), '');
 
         // Evita sockets duplicados si se llama dos veces seguidas
         if (state.socket) {
@@ -376,7 +426,7 @@
         if (state.connectTimer) clearTimeout(state.connectTimer);
         state.connectTimer = setTimeout(() => {
             if (!state.socket || state.socket.connected) return;
-            showStatus('Conectando... verifica la IP, sigo reintentando', 'error');
+            showStatus(t('mobile.connectingIp'), 'error');
         }, 12000);
 
         state.socket.on('connect', () => {
@@ -387,8 +437,8 @@
                 if (response.error) {
                     const sinClave = response.code === 'NEED_KEY';
                     showStatus(sinClave
-                        ? 'Código incorrecto. Vuelve a escanear el QR del PC.'
-                        : 'Sala no encontrada. Vuelve a escanear el QR del PC.', 'error');
+                        ? t('mobile.wrongCode')
+                        : t('mobile.roomNotFound'), 'error');
                     // No quedarse en una pantalla de cámara negra: volver a la
                     // espera y limpiar la sala guardada que ya no existe.
                     returnToConnect();
@@ -397,33 +447,33 @@
                     try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
                     return;
                 }
-                showStatus('Conectado, iniciando cámara...', 'success');
+                showStatus(t('mobile.connectedStarting'), 'success');
                 startCamera();
                 registerDevice();
             });
         });
 
         state.socket.on('connect_error', () => {
-            showStatus('Error de conexión al servidor', 'error');
+            showStatus(t('mobile.serverError'), 'error');
         });
 
         state.socket.on('disconnect', () => {
             updateConnectionUI('disconnected');
             if (!state.reconnecting) {
-                showStatus('Desconectado del servidor', 'error');
+                showStatus(t('mobile.serverDisconnected'), 'error');
             }
         });
 
         state.socket.on('reconnect_attempt', () => {
             state.reconnecting = true;
             updateConnectionUI('connecting');
-            showStatus('Reconectando...', '');
+            showStatus(t('mobile.reconnecting'), '');
         });
 
         state.socket.on('reconnect_failed', () => {
             state.reconnecting = true;
             updateConnectionUI('connecting');
-            showStatus('Reconectando...', '');
+            showStatus(t('mobile.reconnecting'), '');
         });
 
         state.socket.on('reconnect_error', () => {
@@ -444,7 +494,7 @@
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_TS_KEY); } catch (e) {}
-                    showStatus('La sala ya no existe. Vuelve a escanear el QR del PC.', 'error');
+                    showStatus(t('mobile.roomGone'), 'error');
                     returnToConnect();
                     return;
                 }
@@ -465,6 +515,9 @@
                 state.knownPeers.add(data.id);
                 if (state.stream) {
                     addPeer(data.id);
+                }
+                if (data.role === 'desktop') {
+                    state.socket.emit('camera-status', { micOn: state.micOn });
                 }
             }
         });
@@ -523,7 +576,7 @@
             if (d < bestD) { bestD = d; best = k; }
         }
         state.currentResolution = best;
-        resolutionLabel.textContent = `${s.width}x${s.height}`;
+        updateResolutionLabel();
         document.querySelectorAll('#resolution-group .toggle-btn').forEach(b => {
             b.classList.toggle('active', b.dataset.value === best);
         });
@@ -558,12 +611,12 @@
 
             const videoTrack = state.stream.getVideoTracks()[0];
             state.rawVideoTrack = videoTrack;
-            syncQualityUI();
 
             // La cámara arranca ya en la orientación que toque (en "Auto",
             // según cómo esté sostenido el teléfono) y se queda escuchando
             // los giros mientras dure la conexión.
             await applyOrientation(state.orientation);
+            syncQualityUI();
             watchDeviceOrientation();
 
             setupAudioProcessing();
@@ -584,8 +637,8 @@
             // Aviso en texto pequeño, NO un cartel que parezca el prompt de Apple.
             const sinApi = !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia;
             const msg = sinApi
-                ? 'Este navegador no da acceso a la cámara. Usa la app de Lensvia.'
-                : 'No se pudo abrir la cámara. Revisa los permisos del navegador.';
+                ? t('mobile.noCameraApi')
+                : t('mobile.cameraFail');
             if (connectionLabel) connectionLabel.textContent = msg;
             showStatus(msg, 'error');
         }
@@ -665,7 +718,11 @@
         };
 
         state.rtcs[peerId] = rtc;
-        rtc.addStreamAndOffer(state.stream);
+        rtc.addStreamAndOffer(state.stream).then(() => {
+            const cap = (LENSVIA.BITRATE_BY_RES && LENSVIA.BITRATE_BY_RES[state.currentResolution])
+                || LENSVIA.BITRATE.high * 1000;
+            rtc.setVideoLimits({ maxBitrate: cap, maxFramerate: state.currentFPS }).catch(() => {});
+        }).catch(() => {});
     }
 
     function removePeer(peerId) {
@@ -777,7 +834,7 @@
             // En iPhone (Safari) no hay linterna: el boton avisa en vez de
             // no hacer nada en silencio.
             console.warn('Flash not supported on this lens');
-            showStatus('Este dispositivo no tiene flash controlable', 'error');
+            showStatus(t('toast.noFlash'), 'error');
             return;
         }
 
@@ -821,6 +878,11 @@
             btn.classList.remove('active');
             icon.textContent = '🔇';
         }
+
+        // El PC debe reflejar el estado real del micrófono del teléfono.
+        if (state.socket) {
+            state.socket.emit('camera-status', { micOn: state.micOn });
+        }
     }
 
     function toggleStats() {
@@ -842,23 +904,10 @@
 
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
         if (track) {
-            // ideal: estable en todos los teléfonos (exact peleaba con el
-            // sensor: congelaba y reportaba rarezas como 2714x1526).
-            // El ahorro real viene del tope de bitrate de abajo.
-            // Las dimensiones se piden YA GIRADAS si se está en vertical, para
-            // que cambiar de resolución no rompa la orientación.
-            const d = dimsForOrientation(desiredOrientation());
-            try {
-                await track.applyConstraints({
-                    width: { ideal: d.width },
-                    height: { ideal: d.height }
-                });
-            } catch (e) {
-                console.warn('Resolution change error:', e);
-            }
+            await applyVideoProfile(track);
 
-            const settings = track.getSettings();
-            resolutionLabel.textContent = `${settings.width}x${settings.height}`;
+            updateResolutionLabel();
+            setTimeout(updateResolutionLabel, 300);
             applyPreviewOrientation(realTrackOrientation());
         }
 
@@ -881,13 +930,9 @@
 
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
         if (track) {
-            try {
-                await track.applyConstraints({
-                    frameRate: { ideal: fps }
-                });
-            } catch (e) {
-                console.warn('FPS change error:', e);
-            }
+            await applyVideoProfile(track);
+            updateResolutionLabel();
+            setTimeout(updateResolutionLabel, 300);
         }
 
         for (const id of Object.keys(state.rtcs)) {
@@ -957,6 +1002,7 @@
     // Orientación efectiva que se quiere ahora: la forzada por el PC, o la
     // física del teléfono si estamos en "Auto".
     function desiredOrientation() {
+        if (LOCK_LANDSCAPE) return 'landscape';
         if (state.orientation === 'portrait') return 'portrait';
         if (state.orientation === 'landscape') return 'landscape';
         return physicalOrientation();
@@ -968,6 +1014,43 @@
         return orientation === 'portrait'
             ? { width: res.height, height: res.width }
             : { width: res.width, height: res.height };
+    }
+
+    function videoProfileConstraints() {
+        const d = dimsForOrientation(desiredOrientation());
+        return {
+            width: { ideal: d.width, max: d.width },
+            height: { ideal: d.height, max: d.height },
+            frameRate: { ideal: state.currentFPS, max: state.currentFPS }
+        };
+    }
+
+    async function applyVideoProfile(track) {
+        if (!track) return;
+        try {
+            await track.applyConstraints(videoProfileConstraints());
+        } catch (e) {
+            const d = dimsForOrientation(desiredOrientation());
+            try {
+                await track.applyConstraints({
+                    width: { ideal: d.width },
+                    height: { ideal: d.height },
+                    frameRate: { ideal: state.currentFPS }
+                });
+            } catch (e2) {
+                console.warn('Video profile error:', e2);
+            }
+        }
+    }
+
+    function updateResolutionLabel() {
+        if (localVideo.videoWidth && localVideo.videoHeight) {
+            resolutionLabel.textContent = `${localVideo.videoWidth}x${localVideo.videoHeight}`;
+            return;
+        }
+        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
+        const s = track && track.getSettings ? track.getSettings() : null;
+        if (s && s.width && s.height) resolutionLabel.textContent = `${s.width}x${s.height}`;
     }
 
     // Lo que la cámara REALMENTE está mandando ahora mismo.
@@ -988,22 +1071,15 @@
     }
 
     async function applyOrientation(mode) {
+        if (LOCK_LANDSCAPE) mode = 'landscape';
         state.orientation = mode;
         document.querySelectorAll('#orientation-group .toggle-btn').forEach(b => {
             b.classList.toggle('active', b.dataset.value === mode);
         });
 
-        const desired = desiredOrientation();
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
 
-        if (track) {
-            const d = dimsForOrientation(desired);
-            try {
-                await track.applyConstraints({ width: { ideal: d.width }, height: { ideal: d.height } });
-            } catch (e) {
-                console.warn('Orientation change error:', e);
-            }
-        }
+        if (track) await applyVideoProfile(track);
 
         // Manda lo que la cámara entregó de verdad: hay teléfonos que giran
         // solos según cómo se sostienen, y otros que ignoran las dimensiones
@@ -1017,7 +1093,8 @@
                 orientation: mode,
                 realOrientation: real,
                 width: (s && s.width) || 0,
-                height: (s && s.height) || 0
+                height: (s && s.height) || 0,
+                micOn: state.micOn
             });
         }
         return real;
@@ -1027,6 +1104,11 @@
     // para no pedir la cámara en cada pompadeo del sensor.
     let orientRotateTimer = null;
     function onDeviceRotate() {
+        if (LOCK_LANDSCAPE) {
+            clearTimeout(orientRotateTimer);
+            orientRotateTimer = setTimeout(() => { applyOrientation('landscape'); }, 400);
+            return;
+        }
         if (state.orientation !== 'auto') return;
         clearTimeout(orientRotateTimer);
         orientRotateTimer = setTimeout(() => { applyOrientation('auto'); }, 400);
@@ -1039,27 +1121,28 @@
         }
     }
 
-    function toggleBlackout() {
-        state.blackout = !state.blackout;
+    function syncBlackoutUI() {
         const overlay = $('#blackout-overlay');
         const btn = $('#btn-blackout-quick');
+        if (!overlay || !btn) return;
         if (state.blackout) {
             overlay.style.display = 'flex';
-            if (btn) {
-                btn.classList.add('active');
-                btn.querySelector('span').textContent = '☀️';
-                btn.querySelector('small').textContent = 'Ver';
-            }
-            if (navigator.wakeLock) {
-                navigator.wakeLock.request('screen').catch(() => {});
-            }
+            btn.classList.add('active');
+            btn.querySelector('span').textContent = '☀️';
+            btn.querySelector('small').textContent = t('ctrl.show');
         } else {
             overlay.style.display = 'none';
-            if (btn) {
-                btn.classList.remove('active');
-                btn.querySelector('span').textContent = '🌙';
-                btn.querySelector('small').textContent = 'Negra';
-            }
+            btn.classList.remove('active');
+            btn.querySelector('span').textContent = '🌙';
+            btn.querySelector('small').textContent = t('ctrl.black');
+        }
+    }
+
+    function toggleBlackout() {
+        state.blackout = !state.blackout;
+        syncBlackoutUI();
+        if (state.blackout && navigator.wakeLock) {
+            navigator.wakeLock.request('screen').catch(() => {});
         }
         if (state.socket) {
             state.socket.emit('camera-status', { blackout: state.blackout });
@@ -1076,14 +1159,14 @@
             const el = doc.documentElement;
             const req = el.requestFullscreen || el.webkitRequestFullscreen;
             if (!req) {
-                showStatus('Tu navegador no permite pantalla completa', 'error');
+                showStatus(t('toast.fullscreenUnsupported'), 'error');
                 return;
             }
             try {
                 const p = req.call(el);
-                if (p && p.catch) p.catch(() => showStatus('No se pudo activar pantalla completa', 'error'));
+                if (p && p.catch) p.catch(() => showStatus(t('toast.fullscreenFail'), 'error'));
             } catch (e) {
-                showStatus('No se pudo activar pantalla completa', 'error');
+                showStatus(t('toast.fullscreenFail'), 'error');
             }
         }
     }
@@ -1094,7 +1177,7 @@
         if (btn) btn.classList.toggle('active', on);
         const ico = $('#fullscreen-icon');
         if (ico) ico.textContent = on ? '🗗' : '⛶';
-        if (btn) btn.querySelector('small').textContent = on ? 'Salir' : 'Pantalla';
+        if (btn) btn.querySelector('small').textContent = on ? t('ctrl.screenExit') : t('ctrl.screen');
     }
 
     async function applyZoom() {
@@ -1256,7 +1339,7 @@
     function syncBeautyUI() {
         const cfg = state.beautyConfig;
         beautyToggle.classList.toggle('active', !!cfg.on);
-        beautyToggle.textContent = cfg.on ? 'Activado' : 'Desactivado';
+        beautyToggle.textContent = cfg.on ? t('settings.beautyOn') : t('settings.beautyOff');
         if (quickBeautyBtn) quickBeautyBtn.classList.toggle('active', !!cfg.on);
     }
 
@@ -1294,23 +1377,27 @@
     function updateConnectionUI(connState) {
         document.body.classList.remove('ui-hidden');
         connectionIndicator.className = 'indicator';
+        state.lastConnState = connState;
         switch (connState) {
             case 'connected':
                 connectionIndicator.classList.add('connected');
-                connectionLabel.textContent = 'Conectado';
+                connectionLabel.textContent = t('conn.connected');
                 break;
             case 'connecting':
             case 'new':
                 connectionIndicator.classList.add('connecting');
-                connectionLabel.textContent = 'Conectando...';
+                connectionLabel.textContent = t('conn.connecting');
                 break;
             default:
                 connectionIndicator.classList.add('disconnected');
-                connectionLabel.textContent = 'Desconectado';
+                connectionLabel.textContent = t('conn.disconnected');
         }
     }
 
     function updateStatsUI(stats) {
+        if (stats.video && stats.video.width && stats.video.height) {
+            resolutionLabel.textContent = `${stats.video.width}x${stats.video.height}`;
+        }
         if (!state.statsVisible) return;
         $('#stat-resolution').textContent = stats.video.width ?
             `${stats.video.width}×${stats.video.height}` : '--';
@@ -1353,7 +1440,7 @@
 
         cameraScreen.classList.remove('active');
         connectScreen.classList.add('active');
-        showStatus('Desconectado. Vuelve a escanear el QR del PC.', '');
+        showStatus(t('mobile.disconnectedRescan'), '');
     }
 
     // ─── Keep Awake & Lifecycle ─────────────────────────────
@@ -1411,8 +1498,8 @@
         state.beautyConfig.on = false;
         state.beautyConfig.faceMode = true;
         syncBeautyUI();
-        if (beautyToggle) beautyToggle.textContent = 'Error belleza';
-        showStatus('La belleza no está disponible en este navegador', 'error');
+        if (beautyToggle) beautyToggle.textContent = t('beauty.error');
+        showStatus(t('toast.beautyUnavailable'), 'error');
     });
 
     document.addEventListener('DOMContentLoaded', () => {

@@ -148,8 +148,15 @@ html, body {
 }
 
 .app-icon {
-    font-size: 60px;
-    margin-bottom: 14px;
+    width: 78px;
+    height: 78px;
+    display: block;
+    margin: 0 auto 14px;
+    border-radius: 20px;
+    object-fit: cover;
+    box-shadow:
+        0 12px 30px rgba(0, 0, 0, 0.45),
+        0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .connect-container h1 {
@@ -624,6 +631,23 @@ html, body {
 .setting-group > label span {
     font-variant-numeric: tabular-nums;
     color: var(--text-primary);
+}
+
+/* Selector de idioma */
+.lang-select {
+    width: 100%;
+    padding: 10px 34px 10px 12px;
+    background: rgba(0, 0, 0, 0.28);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none' stroke='%23a1a1aa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l5 5 5-5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 10px;
+    color: var(--text-primary);
+    font-family: var(--font);
+    font-size: 14px;
+    -webkit-appearance: none;
+    appearance: none;
 }
 
 /* Toggle buttons group (UISegmentedControl) */

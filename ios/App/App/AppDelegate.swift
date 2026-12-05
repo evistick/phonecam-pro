@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 import AVFAudio
+import AVFoundation
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -15,7 +16,36 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker])
         try? session.setActive(true)
+        requestMediaPermissions()
         return true
+    }
+
+    // Pide cámara y micrófono al abrir la app: iOS muestra su diálogo nativo
+    // ("Lensvia" desea acceder a la cámara / al micrófono) una sola vez.
+    // Después, getUserMedia en el WKWebView ya no vuelve a preguntar.
+    private func requestMediaPermissions() {
+        let askMicrophone = {
+            if #available(iOS 17.0, *) {
+                if AVAudioApplication.shared.recordPermission == .undetermined {
+                    AVAudioApplication.requestRecordPermission { _ in }
+                }
+            } else {
+                let audioSession = AVAudioSession.sharedInstance()
+                if audioSession.recordPermission == .undetermined {
+                    audioSession.requestRecordPermission { _ in }
+                }
+            }
+        }
+
+        if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
+            // Encadenado: el diálogo del micrófono va después del de la cámara
+            // para que iOS no descarte el segundo por estar el primero abierto.
+            AVCaptureDevice.requestAccess(for: .video) { _ in
+                DispatchQueue.main.async { askMicrophone() }
+            }
+        } else {
+            askMicrophone()
+        }
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

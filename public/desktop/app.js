@@ -26,9 +26,12 @@
         timestampInterval: null,
         chromaKey: false,
         theme: 'dark',
+        lang: null,
+        connectionStatus: 'disconnected',
         micOn: true,
         flashOn: false,
         vcamActive: false,
+        vcamEverStarted: false,
         vcamStarting: false,
         vcamManualOff: false,
         vcamErrCount: 0,
@@ -48,6 +51,8 @@
         layoutBase: null,
         videoVertical: null,
         videoAspect: null,
+        videoLandscapeBox: null,
+        layoutTouched: false,
         lastAreaW: null, lastAreaH: null,
         activeDeviceId: null,
         smoothCanvas: null,
@@ -120,6 +125,9 @@
 
     // ─── Initialize ─────────────────────────────────────────
     function init() {
+        // Idioma primero: el resto de la UI ya puede leer textos traducidos.
+        initI18n();
+
         // Floating window layout
         initWindows();
 
@@ -168,7 +176,7 @@ state.socket.on('peer-joined', (data) => {
             if (data.role === 'mobile') {
                 console.log('📱 Mobile peer joined');
                 updateConnectionBadge('connecting');
-                showToast('📱 Teléfono conectado, iniciando stream...', 'success');
+                showToast(t('toast.phoneConnected'), 'success');
                 // Si el RTC no existe (por ejemplo tras una reconexión del teléfono,
                 // en la que lo cerramos con peer-left), crearlo de nuevo para poder
                 // recibir el stream.
@@ -198,7 +206,7 @@ state.socket.on('peer-joined', (data) => {
                 // Cerrar el WebRTC para que cuando el teléfono se vuelva a conectar
                 // se negocie desde cero (evita usar un peerConnection muerto).
                 closeRtc();
-                showToast('📱 Teléfono desconectado. Si se agotó la batería o quedó en segundo plano, abre de nuevo la app del móvil.', 'error');
+                showToast(t('toast.phoneDisconnected'), 'error');
             } else {
                 // Otro receptor (monitor) se fue: no afecta al stream actual.
                 if (state.rtc) {
@@ -299,7 +307,8 @@ state.socket.on('peer-joined', (data) => {
         const r = room || state.roomId;
         if (!r) return;
         try {
-            const res = await fetch(`/api/qrcode/${r}`);
+            const lang = (window.LensviaI18n && window.LensviaI18n.getLang()) || 'es';
+            const res = await fetch(`/api/qrcode/${r}?lang=${encodeURIComponent(lang)}`);
             const data = await res.json();
             state.qrApp = data.appQr; state.urlApp = data.appUrl;
             state.qrWeb = data.webQr; state.urlWeb = data.webUrl;
@@ -345,8 +354,8 @@ state.socket.on('peer-joined', (data) => {
         const title = document.getElementById('mode-title');
         if (title) {
             title.textContent = isApp
-                ? 'Escanea con la App de Lensvia'
-                : 'Escanea y se abrirá el navegador con la cámara web';
+                ? t('connect.modeTitleApp')
+                : t('connect.modeTitleWeb');
         }
     }
 
@@ -387,17 +396,17 @@ state.socket.on('peer-joined', (data) => {
     function renderDevices() {
         if (!deviceListEl) return;
         if (!state.devices.length) {
-            deviceListEl.innerHTML = '<div class="device-empty">Sin dispositivos todavía. Escanea el QR con tu teléfono.</div>';
+            deviceListEl.innerHTML = `<div class="device-empty">${t('devices.empty')}</div>`;
             return;
         }
         deviceListEl.innerHTML = '';
         state.devices.forEach(dev => {
             const item = document.createElement('div');
             item.className = 'device-item' + (state.activeDeviceId === dev.deviceId ? ' selected' : '');
-            const bat = typeof dev.battery === 'number' ? ' · Batería ' + dev.battery + '%' : '';
+            const bat = typeof dev.battery === 'number' ? t('devices.battery', { n: dev.battery }) : '';
             const badge = dev.streaming
-                ? '<span class="device-badge streaming">● EN USO</span>'
-                : '<span class="device-badge">Conectado</span>';
+                ? `<span class="device-badge streaming">${t('devices.inUse')}</span>`
+                : `<span class="device-badge">${t('devices.connected')}</span>`;
             item.innerHTML =
                 '<span class="device-icon">📱</span>' +
                 '<div class="device-info">' +
@@ -405,12 +414,12 @@ state.socket.on('peer-joined', (data) => {
                 '<div class="device-meta"></div>' +
                 '</div>' + badge;
             item.querySelector('.device-name').textContent = dev.name || 'iPhone';
-            item.querySelector('.device-meta').textContent = (dev.model || '') + (dev.native ? '· App' : '· Web') + bat;
+            item.querySelector('.device-meta').textContent = (dev.model || '') + (dev.native ? t('devices.app') : t('devices.web')) + bat;
             item.addEventListener('click', () => {
                 state.activeDeviceId = dev.deviceId;
                 renderDevices();
                 state.socket.emit('select-device', { deviceId: dev.deviceId });
-                showToast('📱 Usando ' + (dev.name || 'tu teléfono') + ' como cámara', 'success');
+                showToast(t('devices.using', { name: dev.name || t('devices.defaultName') }), 'success');
             });
             deviceListEl.appendChild(item);
         });
@@ -586,7 +595,7 @@ state.socket.on('peer-joined', (data) => {
         // Anti-carrera: el auto-arranque y el clic manual pueden llegar juntos
         if (state.vcamStarting) return;
         if (!state.remoteStream || !remoteVideo.videoWidth) {
-            showToast('📱 Conecta tu teléfono primero', 'error');
+            showToast(t('vcam.needPhone'), 'error');
             return;
         }
 
@@ -602,8 +611,8 @@ state.socket.on('peer-joined', (data) => {
                 const st = await (await fetch('/api/virtualcam/status')).json();
                 if (st && st.device) setVcamDeviceName(st.device);
                 if (st && st.filterInstalled === false) {
-                    vcamStatus('Falta la cámara virtual: instala OBS Studio (Lensvia usa su "Cámara Virtual").', 'error');
-                    showToast('⚠️ No se encuentra la cámara virtual de OBS', 'error');
+                    vcamStatus(t('vcam.missingFilter'), 'error');
+                    showToast(t('vcam.missingToast'), 'error');
                     state.vcamStarting = false;
                     btn.disabled = false;
                     return;
@@ -617,7 +626,7 @@ state.socket.on('peer-joined', (data) => {
             const w = Math.max(2, Math.round((srcW * scale) / 2) * 2);
             const h = Math.max(2, Math.round((srcH * scale) / 2) * 2);
 
-            vcamStatus('Preparando cámara virtual...', 'working');
+            vcamStatus(t('vcam.preparing'), 'working');
 
             const res = await fetch('/api/virtualcam', {
                 method: 'POST',
@@ -632,7 +641,7 @@ state.socket.on('peer-joined', (data) => {
                     syncVcamActiveUI(w, h);
                     return;
                 }
-                throw new Error(data.error || 'Error al iniciar la cámara virtual');
+                throw new Error(data.error || t('vcam.startError'));
             }
 
             state.vcamActive = true;
@@ -653,7 +662,7 @@ state.socket.on('peer-joined', (data) => {
             startVcamLoop(w, h);
 
             syncVcamActiveUI(w, h);
-            showToast('🎥 Cámara virtual iniciada', 'success');
+            showToast(t('vcam.startedToast'), 'success');
         } catch (err) {
             console.error('Virtual camera error:', err);
             vcamStatus('❌ ' + err.message, 'error');
@@ -665,19 +674,23 @@ state.socket.on('peer-joined', (data) => {
 
     function syncVcamActiveUI(w, h) {
         state.vcamActive = true;
+        state.vcamEverStarted = true;
         state.vcamManualOff = false;
         state.vcamErrCount = 0;
         state.vcamW = w;
         state.vcamH = h;
         const btn = $('#btn-vcam');
         if (btn) {
-            btn.innerHTML = '⏹️ Detener cámara virtual';
+            btn.textContent = t('vcam.stop');
             btn.classList.add('active');
             btn.disabled = false;
         }
         vcamStatus(
-            '✅ Cámara virtual activa (' + w + 'x' + h + '). Selecciona "' +
-            (state.vcamDevice || 'OBS Virtual Camera') + '" en Teams/Zoom/Meet.',
+            t('vcam.active', {
+                w: w,
+                h: h,
+                device: state.vcamDevice || t('vcam.deviceDefault')
+            }),
             'success'
         );
     }
@@ -739,7 +752,7 @@ state.socket.on('peer-joined', (data) => {
             stopVirtualCamera(false);
             return;
         }
-        vcamStatus('Reconectando cámara virtual...', 'working');
+        vcamStatus(t('vcam.reconnecting'), 'working');
         setTimeout(() => {
             if (state.vcamManualOff || state.vcamActive || state.vcamStarting) return;
             if (!state.remoteStream || !remoteVideo.videoWidth) {
@@ -760,12 +773,14 @@ state.socket.on('peer-joined', (data) => {
 
         const btn = $('#btn-vcam');
         if (btn) {
-            btn.innerHTML = '🎥 Activar cámara virtual';
+            btn.textContent = t('vcam.start');
             btn.classList.remove('active');
         }
-        vcamStatus('Cámara virtual detenida. Selecciona "' + (state.vcamDevice || 'OBS Virtual Camera') + '" en tu app de videollamada.', '');
+        vcamStatus(t('vcam.stopped', {
+            device: state.vcamDevice || t('vcam.deviceDefault')
+        }), '');
         if (showMsg) {
-            showToast('⏹️ Cámara virtual detenida', 'error');
+            showToast(t('vcam.stoppedToast'), 'error');
         }
     }
 
@@ -805,7 +820,7 @@ state.socket.on('peer-joined', (data) => {
         if (state.landmarker) return true;
         if (state.faceLoading) return false;
         state.faceLoading = true;
-        showToast('⏳ Cargando detector facial…', '');
+        showToast(t('toast.faceLoading'), '');
         try {
             const vision = await import('./vendor/mediapipe/vision_bundle.mjs');
             const files = await vision.FilesetResolver.forVisionTasks('./vendor/mediapipe/wasm');
@@ -817,11 +832,11 @@ state.socket.on('peer-joined', (data) => {
                 runningMode: 'VIDEO',
                 numFaces: 2
             });
-            showToast('✅ Detector facial listo', 'success');
+            showToast(t('toast.faceReady'), 'success');
             return true;
         } catch (err) {
             console.error('Face detector load failed:', err);
-            showToast('❌ No se pudo cargar el detector facial', 'error');
+            showToast(t('toast.faceError'), 'error');
             state.faceMode = true;
             applyPreviewFilter();
             return false;
@@ -1143,7 +1158,7 @@ state.socket.on('peer-joined', (data) => {
             let stream = null;
             if (sel === 'system') {
                 if (!window.sysAudio) {
-                    showToast('Audio de computadora solo disponible en la app', 'error');
+                    showToast(t('audio.toastSystemOnly'), 'error');
                     return null;
                 }
                 const screenId = await window.sysAudio.getScreenSourceId();
@@ -1160,13 +1175,18 @@ state.socket.on('peer-joined', (data) => {
             return stream;
         } catch (err) {
             console.warn('Audio source error:', err);
-            showToast('No se pudo usar ese micrófono', 'error');
+            showToast(t('audio.toastMicFail'), 'error');
             return null;
         }
     }
 
     async function startAudioMonitor() {
         if (state.audioRAF) return;
+        if ((state.audioSource || 'phone') === 'phone' && !state.micOn) {
+            stopAudioMonitor();
+            if (audioBadge) audioBadge.textContent = t('audio.off');
+            return;
+        }
         const stream = await resolveAudioSourceStream();
         if (!stream) {
             stopAudioMonitor();
@@ -1207,10 +1227,10 @@ state.socket.on('peer-joined', (data) => {
                 state.audioRAF = requestAnimationFrame(loop);
             };
             state.audioRAF = requestAnimationFrame(loop);
-            if (audioBadge) audioBadge.textContent = '📡 EN VIVO';
+            if (audioBadge) audioBadge.textContent = t('audio.live');
         } catch (err) {
             console.warn('Audio visualizer error:', err);
-            if (audioBadge) audioBadge.textContent = '⛔ ERROR';
+            if (audioBadge) audioBadge.textContent = t('audio.error');
         }
     }
 
@@ -1224,7 +1244,7 @@ state.socket.on('peer-joined', (data) => {
         }
         state.audioDestOn = false;
         if (remoteVideo) remoteVideo.muted = false;
-        if (audioBadge) audioBadge.textContent = 'Sin señal';
+        if (audioBadge) audioBadge.textContent = t('audio.noSignal');
         if (audioLevelText) audioLevelText.textContent = '--';
         if (audioPeakText) audioPeakText.textContent = '--';
         if (vuDb) vuDb.textContent = '-∞ dB';
@@ -1384,8 +1404,8 @@ state.socket.on('peer-joined', (data) => {
             o.textContent = label;
             sel.appendChild(o);
         };
-        addOpt('phone', 'Teléfono');
-        if (window.sysAudio) addOpt('system', 'Computadora');
+        addOpt('phone', t('audio.phone'));
+        if (window.sysAudio) addOpt('system', t('audio.computer'));
         try {
             try {
                 const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1393,7 +1413,7 @@ state.socket.on('peer-joined', (data) => {
             } catch (e) {}
             const devs = await navigator.mediaDevices.enumerateDevices();
             devs.filter(d => d.kind === 'audioinput').forEach((d, i) => {
-                if (d.deviceId) addOpt(d.deviceId, (d.label || ('Micrófono ' + (i + 1))));
+                if (d.deviceId) addOpt(d.deviceId, (d.label || t('audio.micDefault', { n: i + 1 })));
             });
         } catch (e) {}
         sel.value = cur;
@@ -1542,12 +1562,12 @@ state.socket.on('peer-joined', (data) => {
             const code = roomCode.textContent || '';
             const full = state.roomKey ? `${code} ${state.roomKey}` : code;
             copyToClipboard(full);
-            showToast('📋 Código copiado', 'success');
+            showToast(t('toast.codeCopied'), 'success');
         });
 
         $('#btn-copy-url').addEventListener('click', () => {
             copyToClipboard(mobileUrl.textContent);
-            showToast('📋 URL copiada', 'success');
+            showToast(t('toast.urlCopied'), 'success');
         });
 
         // Fuente OBS: URL del visor limpio (sin interfaz) para pegar en OBS
@@ -1559,19 +1579,19 @@ state.socket.on('peer-joined', (data) => {
         if (btnCopyObs) {
             btnCopyObs.addEventListener('click', () => {
                 copyToClipboard(obsUrlEl ? obsUrlEl.textContent : '');
-                showToast('📋 URL de OBS copiada', 'success');
+                showToast(t('toast.obsCopied'), 'success');
             });
         }
         if (btnOpenObs) {
             btnOpenObs.addEventListener('click', async () => {
                 const url = obsUrlEl ? obsUrlEl.textContent : '';
                 if (!url || url === '---') {
-                    showToast('⚠️ Todavía no hay sala', 'error');
+                    showToast(t('toast.noRoom'), 'error');
                     return;
                 }
                 if (window.lensviaShell && window.lensviaShell.openLocal) {
                     const ok = await window.lensviaShell.openLocal(url);
-                    if (!ok) showToast('⚠️ No se pudo abrir el visor', 'error');
+                    if (!ok) showToast(t('toast.obsOpenFail'), 'error');
                 } else {
                     window.open(url, '_blank');
                 }
@@ -1610,9 +1630,7 @@ state.socket.on('peer-joined', (data) => {
         $('#d-btn-mic').addEventListener('click', () => {
             state.micOn = !state.micOn;
             state.socket.emit('mic-toggle');
-            const btn = $('#d-btn-mic');
-            btn.classList.toggle('active', state.micOn);
-            btn.innerHTML = state.micOn ? '<span>🎤</span>' : '<span>🔇</span>';
+            applyMicState(state.micOn);
         });
 
         // Resolution buttons
@@ -1718,7 +1736,7 @@ state.socket.on('peer-joined', (data) => {
         // Beauty on/off: botón que se presiona para prender/apagar
         $('#d-beauty-toggle').addEventListener('click', () => {
             setBeautyEnabled(!state.beautyEnabled);
-            showToast(state.beautyEnabled ? '✨ Belleza activada' : '✨ Belleza desactivada', '');
+            showToast(state.beautyEnabled ? t('beauty.on') : t('beauty.off'), '');
         });
 
         // Quick beauty toggle in the video toolbar
@@ -1726,7 +1744,7 @@ state.socket.on('peer-joined', (data) => {
         if (qbBtn) {
             qbBtn.addEventListener('click', () => {
                 setBeautyEnabled(!state.beautyEnabled);
-                showToast(state.beautyEnabled ? '✨ Belleza del PC activada' : 'Belleza del PC desactivada', '');
+                showToast(state.beautyEnabled ? t('beauty.pcOn') : t('beauty.pcOff'), '');
             });
             // Reflect availability when the stream connects
             state.socket.on('peer-joined', (data) => {
@@ -1774,7 +1792,7 @@ state.socket.on('peer-joined', (data) => {
             const badge = $('#chroma-badge');
             if (badge) badge.style.display = state.chromaKey ? 'block' : 'none';
             if (state.chromaKey) {
-                showToast('🎯 Croma key: el verde se pinta de negro en la cámara virtual y las capturas', '');
+                showToast(t('overlays.chromaToast'), '');
             }
         });
 
@@ -1811,7 +1829,7 @@ state.socket.on('peer-joined', (data) => {
             }
         } catch (err) {
             console.warn('PiP error:', err);
-            showToast('Picture-in-Picture no disponible', 'error');
+            showToast(t('toast.pipUnavailable'), 'error');
         }
     }
 
@@ -1854,7 +1872,7 @@ state.socket.on('peer-joined', (data) => {
         link.href = canvas.toDataURL('image/png');
         link.click();
 
-        showToast('📷 Captura guardada', 'success');
+        showToast(t('toast.screenshotSaved'), 'success');
 
         // Flash effect
         const flash = document.createElement('div');
@@ -1964,6 +1982,10 @@ state.socket.on('peer-joined', (data) => {
         // Canvas de composición: lo que se graba es lo que se ve.
         const srcW = remoteVideo.videoWidth || 1280;
         const srcH = remoteVideo.videoHeight || 720;
+        if (srcH > srcW) {
+            showToast(t('toast.recordLandscape'), 'error');
+            return;
+        }
         const canvas = document.createElement('canvas');
         canvas.width = srcW;
         canvas.height = srcH;
@@ -1973,7 +1995,7 @@ state.socket.on('peer-joined', (data) => {
         try {
             stream = canvas.captureStream(fps);
         } catch (e) {
-            showToast('Error al iniciar grabación', 'error');
+            showToast(t('toast.recordError'), 'error');
             return;
         }
         // El audio sigue viniendo del móvil (el canvas no lleva sonido).
@@ -1984,7 +2006,7 @@ state.socket.on('peer-joined', (data) => {
         try {
             state.mediaRecorder = new MediaRecorder(stream, options);
         } catch (e) {
-            showToast('Error al iniciar grabación', 'error');
+            showToast(t('toast.recordError'), 'error');
             return;
         }
 
@@ -2014,7 +2036,7 @@ state.socket.on('peer-joined', (data) => {
             link.click();
             // Revocar demasiado pronto cancela la descarga: se espera.
             setTimeout(() => URL.revokeObjectURL(url), 30000);
-            showToast('🎬 Grabación guardada', 'success');
+            showToast(t('toast.recordSaved'), 'success');
         };
 
         const draw = () => {
@@ -2146,7 +2168,32 @@ state.socket.on('peer-joined', (data) => {
         }
     }
 
+    // El micrófono puede apagarse desde el teléfono: el botón y el badge se
+    // sincronizan, pero la selección de fuente de audio del PC es independiente.
+    function applyMicState(enabled) {
+        state.micOn = !!enabled;
+        const btn = $('#d-btn-mic');
+        if (btn) {
+            btn.classList.toggle('active', state.micOn);
+            btn.innerHTML = state.micOn ? '<span>🎤</span>' : '<span>🔇</span>';
+            btn.title = state.micOn ? t('camera.mic') : t('camera.micOff');
+        }
+
+        const usaTelefono = (state.audioSource || 'phone') === 'phone';
+
+        if (!state.micOn && usaTelefono) {
+            teardownAudioMonitor();
+            if (audioBadge) audioBadge.textContent = t('audio.off');
+        } else if (state.micOn && usaTelefono && state.remoteStream) {
+            startAudioMonitor();
+        }
+    }
+
     function updateCameraStatus(status) {
+        if (status.micOn !== undefined) {
+            applyMicState(status.micOn);
+        }
+
         if (status.flash !== undefined) {
             state.flashOn = status.flash;
             const btn = $('#d-btn-flash');
@@ -2184,8 +2231,11 @@ state.socket.on('peer-joined', (data) => {
         // vez de fallar en silencio: hay cámaras que no pueden girar el sensor.
         if (status.orientation && status.orientation !== 'auto' && status.realOrientation
             && status.realOrientation !== status.orientation) {
-            showToast('⚠️ Este teléfono no pudo girar la cámara a ' +
-                (status.orientation === 'portrait' ? 'vertical' : 'horizontal'), 'error');
+            showToast(t('toast.rotateFail', {
+                orientation: status.orientation === 'portrait'
+                    ? t('camera.portrait').toLowerCase()
+                    : t('camera.landscape').toLowerCase()
+            }), 'error');
         }
     }
 
@@ -2213,10 +2263,30 @@ state.socket.on('peer-joined', (data) => {
     }
 
     // Pone la ventana de video en la proporción real de lo que llega (16:9,
-    // 9:16, 4:3...) sin deformar. Conserva el ÁREA: así dar la vuelta
-    // horizontal<->vertical devuelve al tamaño anterior en vez de encogerse a
-    // cada cambio (si se conservase un lado, se iba achicando siempre).
-    // Si no cabe en la ventana, se encoge proporcionalmente hasta que quepa.
+    // 9:16, 4:3...) sin deformar. En horizontal conserva el ÁREA para que
+    // volver desde vertical recupere el tamaño anterior. En vertical conserva
+    // la ALTURA del horizontal y se ancla arriba: conservar el área lo hacía
+    // demasiado alto y tapaba los paneles de abajo.
+    // Caja canónica horizontal: es la referencia que se restaura al volver
+    // desde vertical. Solo se actualiza con acciones del usuario (mover o
+    // redimensionar) y al aplicar el acomodo predeterminado; los cambios
+    // automáticos de orientación NO la sobrescriben. Así una secuencia de
+    // eventos transitorios no puede achicar la ventana vuelta tras vuelta.
+    function captureVideoLandscapeBox() {
+        const vp = videoPanel;
+        if (!vp) return null;
+        const w = parseFloat(vp.style.width) || vp.offsetWidth || 0;
+        const h = parseFloat(vp.style.height) || vp.offsetHeight || 0;
+        if (!(w > 0) || !(h > 0) || w < h) return state.videoLandscapeBox;
+        state.videoLandscapeBox = {
+            w,
+            h,
+            left: parseFloat(vp.style.left) || 0,
+            top: parseFloat(vp.style.top) || 0
+        };
+        return state.videoLandscapeBox;
+    }
+
     function resizeVideoPanel(aspect) {
         const main = document.getElementById('main').getBoundingClientRect();
         const vp = videoPanel;
@@ -2225,18 +2295,46 @@ state.socket.on('peer-joined', (data) => {
         const maxH = Math.max(90, main.height - 16);
         const curW = parseFloat(vp.style.width) || vp.offsetWidth || 640;
         const curH = parseFloat(vp.style.height) || vp.offsetHeight || 360;
-        const area = Math.max(1, curW * curH);
+        const curLeft = parseFloat(vp.style.left) || 0;
+        const curTop = parseFloat(vp.style.top) || 0;
+        const vertical = aspect < 1;
+
+        if (!state.videoLandscapeBox && curW >= curH) {
+            state.videoLandscapeBox = { w: curW, h: curH, left: curLeft, top: curTop };
+        }
+        const box = state.videoLandscapeBox;
+
+        if (vertical) {
+            const baseH = box ? box.h : curH;
+            const maxPortraitH = Math.max(120, Math.min(maxH, Math.round(main.height * 0.75)));
+            let h = Math.min(Math.round(baseH), maxPortraitH);
+            let w = Math.round(h * aspect);
+            const fit = Math.min(1, maxW / w, (main.height - 14) / h);
+            w = Math.round(w * fit);
+            h = Math.round(h * fit);
+            const cx = box ? box.left + box.w / 2 : curLeft + curW / 2;
+            vp.style.width = w + 'px';
+            vp.style.height = h + 'px';
+            vp.style.left = clampNum(Math.round(cx - w / 2), 4, Math.max(4, main.width - w - 4)) + 'px';
+            vp.style.top = '10px';
+            return;
+        }
+
+        const base = box || { w: curW, h: curH, left: curLeft, top: curTop };
+        const area = Math.max(1, base.w * base.h);
         let w = Math.sqrt(area * aspect);
         let h = Math.sqrt(area / aspect);
         const scale = Math.min(1, maxW / w, maxH / h);
         w = Math.round(w * scale);
         h = Math.round(h * scale);
-        const cx = (parseFloat(vp.style.left) || 0) + curW / 2;
-        const cy = (parseFloat(vp.style.top) || 0) + curH / 2;
+        const cx = base.left + base.w / 2;
+        const cy = base.top + base.h / 2;
+        const left = clampNum(Math.round(cx - w / 2), 4, Math.max(4, main.width - w - 4));
+        const top = clampNum(Math.round(cy - h / 2), 4, Math.max(4, main.height - h - 4));
         vp.style.width = w + 'px';
         vp.style.height = h + 'px';
-        vp.style.left = clampNum(Math.round(cx - w / 2), 4, Math.max(4, main.width - w - 4)) + 'px';
-        vp.style.top = clampNum(Math.round(cy - h / 2), 4, Math.max(4, main.height - h - 4)) + 'px';
+        vp.style.left = left + 'px';
+        vp.style.top = top + 'px';
     }
 
     function initIncomingFormatWatch() {
@@ -2244,6 +2342,145 @@ state.socket.on('peer-joined', (data) => {
         if (!v) return;
         v.addEventListener('loadedmetadata', applyIncomingFormat);
         v.addEventListener('resize', applyIncomingFormat);
+    }
+
+    // ─── Idioma ─────────────────────────────────────────────
+    function initI18n() {
+        const i18n = window.LensviaI18n;
+        if (!i18n) return;
+        i18n.init();
+        state.lang = i18n.getLang();
+        document.title = i18n.t('app.title');
+        initLangMenu();
+        renderVcamDesc();
+        document.addEventListener('lensvia:langchange', () => {
+            state.lang = i18n.getLang();
+            document.title = i18n.t('app.title');
+            updateLangButton();
+            refreshDynamicI18n();
+        });
+    }
+
+    function initLangMenu() {
+        const btn = $('#btn-lang');
+        const dropdown = $('#lang-dropdown');
+        if (!btn || !dropdown) return;
+        buildLangOptions();
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const willOpen = dropdown.hidden;
+            dropdown.hidden = !willOpen;
+            btn.setAttribute('aria-expanded', String(willOpen));
+            if (willOpen) {
+                const active = dropdown.querySelector('[aria-selected="true"]');
+                if (active) active.focus();
+            }
+        });
+        document.addEventListener('click', (e) => {
+            if (!dropdown.hidden && !e.target.closest('#lang-menu')) closeLangMenu();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !dropdown.hidden) {
+                closeLangMenu();
+                btn.focus();
+            }
+        });
+        updateLangButton();
+    }
+
+    function closeLangMenu() {
+        const dropdown = $('#lang-dropdown');
+        const btn = $('#btn-lang');
+        if (dropdown) dropdown.hidden = true;
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
+
+    function buildLangOptions() {
+        const dropdown = $('#lang-dropdown');
+        const i18n = window.LensviaI18n;
+        if (!dropdown || !i18n) return;
+        dropdown.innerHTML = '';
+        i18n.LANGUAGES.forEach((lang) => {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'lang-option';
+            item.setAttribute('role', 'option');
+            item.dataset.lang = lang.code;
+            item.setAttribute('aria-selected', String(lang.code === i18n.getLang()));
+            item.innerHTML = '<span class="lang-native"></span><span class="lang-check" aria-hidden="true">✓</span>';
+            item.querySelector('.lang-native').textContent = lang.label;
+            item.addEventListener('click', () => {
+                i18n.setLang(lang.code, { manual: true });
+                closeLangMenu();
+            });
+            dropdown.appendChild(item);
+        });
+    }
+
+    function updateLangButton() {
+        const code = $('#lang-code');
+        const i18n = window.LensviaI18n;
+        if (code && i18n) code.textContent = i18n.getBadge();
+        const dropdown = $('#lang-dropdown');
+        if (dropdown && i18n) {
+            dropdown.querySelectorAll('.lang-option').forEach(el => {
+                el.setAttribute('aria-selected', String(el.dataset.lang === i18n.getLang()));
+            });
+        }
+    }
+
+    function renderVcamDesc() {
+        const el = $('#vcam-desc');
+        if (!el || !window.LensviaI18n) return;
+        el.innerHTML = t('vcam.descHtml', { device: state.vcamDevice || t('vcam.deviceDefault') });
+    }
+
+    // Al cambiar de idioma hay que repintar lo que no vive en atributos
+    // data-i18n: estado de conexión, lista de dispositivos, QR, etc.
+    function refreshDynamicI18n() {
+        updateConnectionBadge(state.connectionStatus);
+        renderDevices();
+        applyConnectMode(state.connectMode);
+        updateObsUrl();
+        populateAudioSources();
+        renderVcamDesc();
+
+        if (state.vcamActive) {
+            vcamStatus(t('vcam.active', {
+                w: state.vcamW,
+                h: state.vcamH,
+                device: state.vcamDevice || t('vcam.deviceDefault')
+            }), 'success');
+        } else if (state.vcamEverStarted) {
+            vcamStatus(t('vcam.stopped', {
+                device: state.vcamDevice || t('vcam.deviceDefault')
+            }), '');
+        } else {
+            vcamStatus(t('vcam.statusDefault'), '');
+        }
+        const vcamBtn = $('#btn-vcam');
+        if (vcamBtn) vcamBtn.textContent = state.vcamActive ? t('vcam.stop') : t('vcam.start');
+
+        const micBtn = $('#d-btn-mic');
+        if (micBtn) micBtn.title = state.micOn ? t('camera.mic') : t('camera.micOff');
+
+        const focusBtn = $('#btn-focus-connect');
+        const mainEl = document.getElementById('main');
+        if (focusBtn && mainEl) {
+            focusBtn.title = mainEl.classList.contains('solo-conectar')
+                ? t('header.showPanels')
+                : t('header.hidePanels');
+        }
+
+        const btnMax = $('#btn-win-max');
+        if (btnMax) {
+            btnMax.title = document.body.classList.contains('is-maximized')
+                ? t('common.restore')
+                : t('common.maximize');
+        }
+
+        // El QR lleva el idioma en la URL: se regenera al instante.
+        refreshQr();
     }
 
     // ─── Theme ──────────────────────────────────────────────
@@ -2268,8 +2505,8 @@ state.socket.on('peer-joined', (data) => {
         if (focusBtn) {
             focusBtn.textContent = on ? '👁' : '🙈';
             focusBtn.title = on
-                ? 'Mostrar todas las ventanas'
-                : 'Ocultar los paneles (dejar conectar o video a pantalla completa)';
+                ? t('header.showPanels')
+                : t('header.hidePanels');
         }
     }
 
@@ -2279,16 +2516,24 @@ state.socket.on('peer-joined', (data) => {
         // "solo" no se toca: el CSS deja grande el que esté visible, así que
         // funciona igual antes y después de conectar.
         connectPanel.style.display = show ? 'none' : 'block';
-        videoPanel.style.display = show ? 'block' : 'none';
+        // El panel de video usa flex para que la barra y el área del video
+        // quepan dentro; con display:block la barra inferior se salía y
+        // quedaba recortada por el overflow del panel.
+        videoPanel.style.display = show ? 'flex' : 'none';
+        if (show && !state.videoLandscapeBox) captureVideoLandscapeBox();
         saveLayout();
+        if (show && state.videoAspect) {
+            requestAnimationFrame(() => resizeVideoPanel(state.videoAspect));
+        }
     }
 
     function updateConnectionBadge(status) {
+        state.connectionStatus = status;
         connectionBadge.className = 'badge ' + status;
         const labels = {
-            connected: 'Conectado',
-            connecting: 'Conectando...',
-            disconnected: 'Sin conexión'
+            connected: t('conn.connected'),
+            connecting: t('conn.connecting'),
+            disconnected: t('conn.disconnected')
         };
         connectionText.textContent = labels[status] || status;
     }
@@ -2377,7 +2622,8 @@ state.socket.on('peer-joined', (data) => {
     // ─── Window Management ─────────────────────────────────
     const LAYOUT_KEY = 'lensvia-layout';
     const LAYOUT_VER_KEY = 'lensvia-layout-v';
-        const LAYOUT_VER = 7;
+    const LAYOUT_VER = 7;
+    const CONNECT_PANEL_TOP = 10;
 
     function getWindowArea() {
         const main = document.getElementById('main');
@@ -2439,7 +2685,7 @@ state.socket.on('peer-joined', (data) => {
         const cwMax = Math.max(240, area.w - pad * 2);
         const cw = Math.min(520, cwMax);
         const cLeft = Math.max(8, Math.round((area.w - cw) / 2));
-        const cTop = 10;
+        const cTop = CONNECT_PANEL_TOP;
         if (cp) {
             cp.style.width = cw + 'px';
             cp.style.left = cLeft + 'px';
@@ -2501,6 +2747,10 @@ state.socket.on('peer-joined', (data) => {
     }
 
     function saveLayout() {
+        const area = getWindowArea();
+        // Nunca guardar un layout medido antes de que #main tenga tamaño:
+        // dejaría una base 0x0 y el arranque quedaría descuadrado.
+        if (!(area.w > 80 && area.h > 80)) return;
         const out = {};
         // Todo lo visible = canónico * escala única actual: al guardar se
         // divide por esa misma escala y lo guardado siempre es canónico.
@@ -2654,12 +2904,23 @@ state.socket.on('peer-joined', (data) => {
         const cp = document.getElementById('connect-panel');
         if (!cp || cp.style.display === 'none') return;
         const main = document.getElementById('main').getBoundingClientRect();
-        // Se centra al tamaño que ya tenga (sin mínimos que impidan encoger);
-        // el contenido de adentro se encoge por zoom, así que sigue usable.
+        if (!(main.width > 80) || !(main.height > 80)) return;
+        // Se centra horizontalmente y se ancla arriba (no verticalmente),
+        // para no tapar los paneles inferiores al arrancar o restaurar.
+        // El contenido de adentro se encoge por zoom, así que sigue usable.
         const w = parseFloat(cp.style.width) || cp.offsetWidth || 300;
-        const h = cp.offsetHeight || 420;
-        cp.style.left = Math.max(4, Math.round((main.width - w) / 2)) + 'px';
-        cp.style.top = Math.max(4, Math.round((main.height - h) / 2)) + 'px';
+        const maxH = Math.max(80, main.height - 16);
+        const naturalH = cp.scrollHeight || cp.offsetHeight || 420;
+        const h = Math.min(naturalH, maxH);
+        if (naturalH > maxH) {
+            cp.style.maxHeight = maxH + 'px';
+            cp.style.overflowY = 'auto';
+        } else {
+            cp.style.maxHeight = '';
+            cp.style.overflowY = '';
+        }
+        cp.style.left = Math.max(8, Math.round((main.width - w) / 2)) + 'px';
+        cp.style.top = Math.max(8, Math.min(CONNECT_PANEL_TOP, main.height - h - 8)) + 'px';
     }
 
     // Reactive tiling: on drop the windows auto-arrange into two columns
@@ -2978,6 +3239,7 @@ function snapDrag(x, y, w, h, main, sibs) {
         handle.addEventListener('pointerdown', (e) => {
             if (e.target.closest('button, select, input, textarea, a, label')) return;
             e.preventDefault();
+            state.layoutTouched = true;
             document.getElementById('main').classList.remove('arranging');
             raiseWin(el);
             const rect = el.getBoundingClientRect();
@@ -3027,6 +3289,7 @@ function snapDrag(x, y, w, h, main, sibs) {
                 if (moved) {
                     resolveOverlaps(true);
                     saveLayout();
+                    if (el.id === 'video-panel') captureVideoLandscapeBox();
                 }
             };
             window.addEventListener('pointermove', onMove);
@@ -3040,6 +3303,7 @@ function snapDrag(x, y, w, h, main, sibs) {
         resizer.addEventListener('pointerdown', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            state.layoutTouched = true;
             document.getElementById('main').classList.remove('arranging');
             raiseWin(el);
             const startW = el.offsetWidth;
@@ -3074,6 +3338,7 @@ function snapDrag(x, y, w, h, main, sibs) {
                 el.classList.remove('win-resizing');
                 resolveOverlaps(true);
                 saveLayout();
+                if (isVideo) captureVideoLandscapeBox();
             };
             window.addEventListener('pointermove', onMove);
             window.addEventListener('pointerup', onUp);
@@ -3084,7 +3349,7 @@ function snapDrag(x, y, w, h, main, sibs) {
         const wc = window.winControls || null;
         if (!wc) {
             console.error('[winControls] preload no disponible');
-            showToast('⚠️ Controles de ventana no disponibles: reinicia la app', 'error');
+            showToast(t('toast.winControls'), 'error');
         }
         const btnMin = document.getElementById('btn-win-min');
         const btnMax = document.getElementById('btn-win-max');
@@ -3094,7 +3359,7 @@ function snapDrag(x, y, w, h, main, sibs) {
         const applyMaxState = (maximized) => {
             if (btnMax) {
                 btnMax.innerHTML = maximized ? RESTORE_GLYPH : MAX_GLYPH;
-                btnMax.title = maximized ? 'Restaurar' : 'Maximizar';
+                btnMax.title = maximized ? t('common.restore') : t('common.maximize');
             }
             document.body.classList.toggle('is-maximized', !!maximized);
         };
@@ -3141,11 +3406,49 @@ function snapDrag(x, y, w, h, main, sibs) {
         main.style.setProperty('--wzoom', currentLayoutScale().toFixed(3));
     }
 
-    function initWindows() {
-        // Al abrir se respeta lo último guardado (posición de cada ventana);
-        // el botón "restaurar posición" vuelve al acomodo original cuando quieras.
-        loadLayout();
+    // Vuelve al acomodo de fábrica. Se usa al arrancar (para que la app no
+    // herede un layout raro de una sesión anterior) y con el botón de restaurar.
+    function resetLayoutToDefault() {
+        const main = document.getElementById('main');
+        if (!main) return false;
+        const r = main.getBoundingClientRect();
+        if (!(r.width > 80) || !(r.height > 80)) return false;
+        try { localStorage.removeItem(LAYOUT_KEY); } catch (e) {}
+        try { localStorage.removeItem(LAYOUT_VER_KEY); } catch (e) {}
+        state.layoutBase = null;
+        state.videoVertical = null;
+        state.videoAspect = null;
+        state.videoLandscapeBox = null;
+        defaultLayout();
+        captureVideoLandscapeBox();
+        centerConnectPanel();
+        saveLayout();
         refreshProportionalZoom();
+        return true;
+    }
+
+    // Espera a que #main tenga tamaño real antes de aplicar el acomodo. En
+    // algunos arranques el primer frame aún mide 0x0 y el layout salía chueco.
+    function applyDefaultLayoutOnStart(attempt) {
+        const n = attempt || 0;
+        if (resetLayoutToDefault()) {
+            // El QR y el contenido del panel terminan de cargar después: se
+            // vuelve a colocar arriba para que no quede descolocado.
+            setTimeout(() => {
+                if (!state.layoutTouched && connectPanel && connectPanel.style.display !== 'none') {
+                    centerConnectPanel();
+                    saveLayout();
+                }
+            }, 450);
+            return;
+        }
+        if (n < 120) requestAnimationFrame(() => applyDefaultLayoutOnStart(n + 1));
+    }
+
+    function initWindows() {
+        // Cada arranque empieza con el acomodo predeterminado; no se restaura
+        // el layout de la sesión anterior.
+        applyDefaultLayoutOnStart();
         initIncomingFormatWatch();
         document.querySelectorAll('.win').forEach(el => {
             bindWindowDrag(el);
@@ -3191,6 +3494,10 @@ function snapDrag(x, y, w, h, main, sibs) {
             });
             state.lastAreaW = cr.width; state.lastAreaH = cr.height;
             saveLayout();
+            captureVideoLandscapeBox();
+            if (state.videoAspect && state.videoVertical) {
+                requestAnimationFrame(() => resizeVideoPanel(state.videoAspect));
+            }
             refreshProportionalZoom();
         });
         // Guardar la posición/tamaño de las ventanas al cerrar, para que se
@@ -3209,11 +3516,8 @@ function snapDrag(x, y, w, h, main, sibs) {
         const resetBtn = document.getElementById('btn-reset-layout');
         if (resetBtn) resetBtn.addEventListener('click', () => {
             setSoloConectar(false);
-            try { localStorage.removeItem(LAYOUT_KEY); } catch (e) {}
-            try { localStorage.removeItem(LAYOUT_VER_KEY); } catch (e) {}
-            defaultLayout();
-            saveLayout();
-            refreshProportionalZoom();
+            state.layoutTouched = false;
+            applyDefaultLayoutOnStart();
         });
     }
 

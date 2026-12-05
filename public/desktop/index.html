@@ -14,25 +14,32 @@
         <!-- Header -->
         <header id="header">
             <div class="header-title">
-                <img class="logo-img" src="/assets/logo.png" alt="" width="22" height="22" draggable="false">
+                <img class="logo-img" src="/assets/logo.png" alt="" width="24" height="24" draggable="false">
                 <span class="logo-text">Lensvia</span>
             </div>
             <div class="header-right">
                 <div id="connection-badge" class="badge disconnected">
                     <span class="badge-dot"></span>
-                    <span id="connection-text">Sin conexión</span>
+                    <span id="connection-text" data-i18n="conn.disconnected">Sin conexión</span>
                 </div>
-                <button id="btn-focus-connect" class="icon-btn" title="Ocultar los paneles (dejar conectar o video a pantalla completa)">🙈</button>
-                <button id="btn-reset-layout" class="icon-btn" title="Restaurar posición de ventanas">⤾</button>
-                <button id="btn-theme" class="icon-btn" title="Cambiar tema">🌙</button>
+                <button id="btn-focus-connect" class="icon-btn" data-i18n-title="header.hidePanels" title="Ocultar los paneles (dejar conectar o video a pantalla completa)">🙈</button>
+                <button id="btn-reset-layout" class="icon-btn" data-i18n-title="header.resetLayout" title="Restaurar posición de ventanas">⤾</button>
+                <button id="btn-theme" class="icon-btn" data-i18n-title="header.theme" title="Cambiar tema">🌙</button>
+                <div class="lang-menu" id="lang-menu">
+                    <button id="btn-lang" class="icon-btn lang-btn" data-i18n-title="header.lang" title="Idioma" aria-haspopup="listbox" aria-expanded="false">
+                        <span class="lang-globe" aria-hidden="true">🌐</span>
+                        <span id="lang-code" class="lang-code">ES</span>
+                    </button>
+                    <div id="lang-dropdown" class="lang-dropdown" role="listbox" hidden></div>
+                </div>
                 <div class="win-caption">
-                    <button class="caption-btn" id="btn-win-min" title="Minimizar">
+                    <button class="caption-btn" id="btn-win-min" data-i18n-title="common.minimize" title="Minimizar">
                         <svg width="10" height="10" viewBox="0 0 10 10"><rect x="0" y="4.5" width="10" height="1" fill="currentColor"/></svg>
                     </button>
-                    <button class="caption-btn" id="btn-win-max" title="Maximizar">
+                    <button class="caption-btn" id="btn-win-max" data-i18n-title="common.maximize" title="Maximizar">
                         <svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"/></svg>
                     </button>
-                    <button class="caption-btn caption-close" id="btn-win-close" title="Cerrar">
+                    <button class="caption-btn caption-close" id="btn-win-close" data-i18n-title="common.close" title="Cerrar">
                         <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1 L9 9 M9 1 L1 9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
                     </button>
                 </div>
@@ -45,53 +52,53 @@
             <section id="video-section">
                 <!-- Connection / QR Screen -->
                 <div id="connect-panel" class="panel-card win">
-                    <div class="window-bar"><span class="win-title">📡 Conectar teléfono</span></div>
+                    <div class="window-bar"><span class="win-title" data-i18n="connect.windowTitle">📡 Conectar teléfono</span></div>
                     <div class="connect-content clean">
                         <div id="qr-container">
                             <div id="qr-loading" class="qr-placeholder">
                                 <div class="spinner"></div>
-                                <span>Generando código...</span>
+                                <span data-i18n="connect.generating">Generando código...</span>
                             </div>
-                            <img id="qr-image" alt="Código QR" style="display:none;">
+                            <img id="qr-image" data-i18n-alt="connect.qrAlt" alt="Código QR" style="display:none;">
                         </div>
                         <div class="connect-main">
-                        <h2>Conecta tu teléfono</h2>
-                        <p class="connect-desc">Escanea el QR con tu teléfono para empezar</p>
+                        <h2 data-i18n="connect.title">Conecta tu teléfono</h2>
+                        <p class="connect-desc" data-i18n="connect.desc">Escanea el QR con tu teléfono para empezar</p>
 
                         <div class="connect-mode-selector">
                             <button id="mode-app" class="mode-btn active" data-mode="app">
                                 <svg class="mode-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><line x1="11" y1="18" x2="13" y2="18"/></svg>
-                                Conectar con la App
+                                <span data-i18n="connect.modeApp">Conectar con la App</span>
                             </button>
                             <button id="mode-web" class="mode-btn" data-mode="web">
                                 <svg class="mode-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="3" y1="12" x2="21" y2="12"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18z"/></svg>
-                                Navegador web
+                                <span data-i18n="connect.modeWeb">Navegador web</span>
                             </button>
                         </div>
 
-                        <div id="mode-title" class="mode-title">Escanea con la App de Lensvia</div>
+                        <div id="mode-title" class="mode-title" data-i18n="connect.modeTitleApp">Escanea con la App de Lensvia</div>
 
                         <div class="connect-side">
                             <div class="connect-info">
                                 <div class="room-code-display">
-                                    <span class="room-label">Código de sala</span>
+                                    <span class="room-label" data-i18n="connect.roomCode">Código de sala</span>
                                     <span id="room-code" class="room-code">------</span>
-                                    <button id="btn-copy-code" class="copy-btn" title="Copiar código">📋</button>
+                                    <button id="btn-copy-code" class="copy-btn" data-i18n-title="connect.copyCode" title="Copiar código">📋</button>
                                 </div>
                                 <div class="connect-divider"></div>
                                 <div class="connect-url">
-                                    <span class="url-label">Dirección móvil</span>
+                                    <span class="url-label" data-i18n="connect.mobileUrl">Dirección móvil</span>
                                     <span id="mobile-url" class="url-text">---</span>
-                                    <button id="btn-copy-url" class="copy-btn" title="Copiar dirección">📋</button>
+                                    <button id="btn-copy-url" class="copy-btn" data-i18n-title="connect.copyUrl" title="Copiar dirección">📋</button>
                                 </div>
                                 <div class="connect-url">
-                                    <span class="url-label">Fuente OBS</span>
+                                    <span class="url-label" data-i18n="connect.obsSource">Fuente OBS</span>
                                     <span id="obs-url" class="url-text">---</span>
-                                    <button id="btn-copy-obs" class="copy-btn" title="Copiar URL de OBS">📋</button>
-                                    <button id="btn-open-obs" class="copy-btn" title="Abrir el visor de OBS">🎬</button>
+                                    <button id="btn-copy-obs" class="copy-btn" data-i18n-title="connect.copyObs" title="Copiar URL de OBS">📋</button>
+                                    <button id="btn-open-obs" class="copy-btn" data-i18n-title="connect.openObs" title="Abrir el visor de OBS">🎬</button>
                                 </div>
                             </div>
-                            <button id="btn-new-room" class="btn-secondary btn-block">Generar nuevo código</button>
+                            <button id="btn-new-room" class="btn-secondary btn-block" data-i18n="connect.newRoom">Generar nuevo código</button>
                         </div>
                         </div>
                     </div>
@@ -100,7 +107,7 @@
 
                 <!-- Video Player -->
                 <div id="video-panel" class="win" style="display:none;">
-                    <div class="window-bar"><span class="win-title">🎥 Video</span></div>
+                    <div class="window-bar"><span class="win-title" data-i18n="video.title">🎥 Video</span></div>
                     <div id="video-wrapper">
                         <video id="remote-video" autoplay playsinline></video>
                         <canvas id="face-overlay" style="display:none;"></canvas>
@@ -109,7 +116,7 @@
                         <div id="overlay-container">
                             <div id="overlay-text" class="overlay-item" style="display:none;"></div>
                             <div id="overlay-timestamp" class="overlay-item" style="display:none;"></div>
-                            <div id="chroma-badge" class="chroma-badge" style="display:none;">🎯 Croma key</div>
+                            <div id="chroma-badge" class="chroma-badge" style="display:none;" data-i18n="video.chromaBadge">🎯 Croma key</div>
                         </div>
 
                         <!-- Grid guides -->
@@ -124,16 +131,16 @@
                         <!-- Video toolbar -->
                         <div id="video-toolbar">
                             <div class="toolbar-left">
-                                <button id="btn-fullscreen" class="vtool-btn" title="Pantalla completa">⛶</button>
-                                <button id="btn-pip" class="vtool-btn" title="Picture-in-Picture">🖼️</button>
-                                <button id="btn-mirror-h" class="vtool-btn" title="Espejo horizontal">↔️</button>
-                                <button id="btn-mirror-v" class="vtool-btn" title="Espejo vertical">↕️</button>
+                                <button id="btn-fullscreen" class="vtool-btn" data-i18n-title="video.fullscreen" title="Pantalla completa">⛶</button>
+                                <button id="btn-pip" class="vtool-btn" data-i18n-title="video.pip" title="Picture-in-Picture">🖼️</button>
+                                <button id="btn-mirror-h" class="vtool-btn" data-i18n-title="video.mirrorH" title="Espejo horizontal">↔️</button>
+                                <button id="btn-mirror-v" class="vtool-btn" data-i18n-title="video.mirrorV" title="Espejo vertical">↕️</button>
                             </div>
                             <div class="toolbar-right">
-                                <button id="btn-beauty-quick" class="vtool-btn" title="Belleza (PC)" style="display:none;">✨</button>
-                                <button id="btn-screenshot" class="vtool-btn" title="Captura de pantalla">📷</button>
-                                <button id="btn-record" class="vtool-btn" title="Grabar">⏺️</button>
-                                <button id="btn-grid" class="vtool-btn" title="Guías de composición">▦</button>
+                                <button id="btn-beauty-quick" class="vtool-btn" data-i18n-title="video.beautyPc" title="Belleza (PC)" style="display:none;">✨</button>
+                                <button id="btn-screenshot" class="vtool-btn" data-i18n-title="video.screenshot" title="Captura de pantalla">📷</button>
+                                <button id="btn-record" class="vtool-btn" data-i18n-title="video.record" title="Grabar">⏺️</button>
+                                <button id="btn-grid" class="vtool-btn" data-i18n-title="video.grid" title="Guías de composición">▦</button>
                             </div>
                         </div>
 
@@ -152,12 +159,12 @@
                 <!-- Device Discovery -->
                 <div class="ctrl-panel win" id="devices-panel">
                     <div class="ctrl-header">
-                        <h3>📱 Dispositivos en la red</h3>
+                        <h3 data-i18n="devices.title">📱 Dispositivos en la red</h3>
                     </div>
                     <div class="ctrl-body">
-                        <p class="obs-desc">Teléfonos conectados a esta sala por la red local.</p>
+                        <p class="obs-desc" data-i18n="devices.desc">Teléfonos conectados a esta sala por la red local.</p>
                         <div id="device-list" class="device-list">
-                            <div class="device-empty">Buscando dispositivos...</div>
+                            <div class="device-empty" data-i18n="devices.searching">Buscando dispositivos...</div>
                         </div>
                     </div>
                     <div class="win-resizer"></div>
@@ -166,16 +173,16 @@
                 <!-- Audio / Sound Visualizer -->
                 <div class="ctrl-panel win" id="audio-panel">
                     <div class="ctrl-header">
-                        <h3>🎧 Audio</h3>
-                        <span class="audio-badge" id="audio-badge">Sin señal</span>
+                        <h3 data-i18n="audio.title">🎧 Audio</h3>
+                        <span class="audio-badge" id="audio-badge" data-i18n="audio.noSignal">Sin señal</span>
                     </div>
                     <div class="ctrl-body">
                         <canvas id="audio-canvas" class="audio-canvas" width="300" height="90"></canvas>
                         <div class="vu-meter-wrap">
                             <div class="vu-meter-top">
-                                <span class="vu-label">Ganancia</span>
+                                <span class="vu-label" data-i18n="audio.gain">Ganancia</span>
                                 <span id="audio-db" class="vu-db">-∞ dB</span>
-                                <span id="audio-clip" class="vu-clip">CLIP</span>
+                                <span id="audio-clip" class="vu-clip" data-i18n="audio.clip">CLIP</span>
                             </div>
                             <div id="vu-meter" class="vu-meter">
                                 <div id="vu-fill" class="vu-fill"></div>
@@ -186,17 +193,17 @@
                             </div>
                         </div>
                         <div class="audio-meta">
-                            <span>Nivel: <b id="audio-level">--</b></span>
-                            <span>Pico: <b id="audio-peak">--</b></span>
+                            <span><span data-i18n="audio.level">Nivel:</span> <b id="audio-level">--</b></span>
+                            <span><span data-i18n="audio.peak">Pico:</span> <b id="audio-peak">--</b></span>
                         </div>
                         <div class="ctrl-group">
-                            <label>Micrófono</label>
+                            <label data-i18n="audio.mic">Micrófono</label>
                             <select id="d-audio-source" class="ctrl-select">
-                                <option value="phone">📱 Teléfono</option>
+                                <option value="phone" data-i18n="audio.phone">📱 Teléfono</option>
                             </select>
                         </div>
                         <div class="ctrl-group">
-                            <label>Volumen <span id="audio-sens-val">0%</span></label>
+                            <label><span class="label-text" data-i18n="audio.volume">Volumen</span> <span id="audio-sens-val">0%</span></label>
                             <input type="range" id="audio-sens" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
                     </div>
@@ -206,32 +213,32 @@
                 <!-- Stats Panel -->
                 <div class="ctrl-panel win" id="stats-panel">
                     <div class="ctrl-header">
-                        <h3>📊 Monitor de Rendimiento</h3>
+                        <h3 data-i18n="stats.title">📊 Monitor de Rendimiento</h3>
                     </div>
                     <div class="ctrl-body">
                         <div class="stats-grid">
                             <div class="stat-card">
-                                <span class="stat-label">Resolución</span>
+                                <span class="stat-label" data-i18n="stats.resolution">Resolución</span>
                                 <span id="d-stat-resolution" class="stat-value">--</span>
                             </div>
                             <div class="stat-card">
-                                <span class="stat-label">FPS</span>
+                                <span class="stat-label" data-i18n="stats.fps">FPS</span>
                                 <span id="d-stat-fps" class="stat-value">--</span>
                             </div>
                             <div class="stat-card">
-                                <span class="stat-label">Bitrate</span>
+                                <span class="stat-label" data-i18n="stats.bitrate">Bitrate</span>
                                 <span id="d-stat-bitrate" class="stat-value">--</span>
                             </div>
                             <div class="stat-card">
-                                <span class="stat-label">Latencia</span>
+                                <span class="stat-label" data-i18n="stats.latency">Latencia</span>
                                 <span id="d-stat-latency" class="stat-value">--</span>
                             </div>
                             <div class="stat-card">
-                                <span class="stat-label">Batería</span>
+                                <span class="stat-label" data-i18n="stats.battery">Batería</span>
                                 <span id="d-stat-battery" class="stat-value">--</span>
                             </div>
                             <div class="stat-card">
-                                <span class="stat-label">Conexión</span>
+                                <span class="stat-label" data-i18n="stats.connection">Conexión</span>
                                 <span id="d-stat-connection" class="stat-value">--</span>
                             </div>
                         </div>
@@ -242,24 +249,24 @@
                 <!-- Camera Controls -->
                 <div class="ctrl-panel win" id="camera-ctrl-panel">
                     <div class="ctrl-header">
-                        <h3>📱 Control de Cámara</h3>
+                        <h3 data-i18n="camera.title">📱 Control de Cámara</h3>
                     </div>
                     <div class="ctrl-body">
                         <div class="ctrl-buttons-row cam-row">
-                            <button id="d-btn-switch" class="cam-icon-btn" title="Cambiar cámara" aria-label="Cambiar cámara">
+                            <button id="d-btn-switch" class="cam-icon-btn" data-i18n-title="camera.switch" data-i18n-aria="camera.switch" title="Cambiar cámara" aria-label="Cambiar cámara">
                                 <span>🔄</span>
                             </button>
-                            <button id="d-btn-flash" class="cam-icon-btn" title="Flash" aria-label="Flash">
+                            <button id="d-btn-flash" class="cam-icon-btn" data-i18n-title="camera.flash" data-i18n-aria="camera.flash" title="Flash" aria-label="Flash">
                                 <span>⚡</span>
                             </button>
-                            <button id="d-btn-mic" class="cam-icon-btn active" title="Micrófono" aria-label="Micrófono">
+                            <button id="d-btn-mic" class="cam-icon-btn active" data-i18n-title="camera.mic" data-i18n-aria="camera.mic" title="Micrófono" aria-label="Micrófono">
                                 <span>🎤</span>
                             </button>
                         </div>
 
                         <!-- Resolution -->
                         <div class="ctrl-group">
-                            <label>Resolución</label>
+                            <label data-i18n="camera.resolution">Resolución</label>
                             <div class="btn-group" id="d-res-group">
                                 <button data-value="480p">480p</button>
                                 <button data-value="720p">720p</button>
@@ -270,7 +277,7 @@
 
                         <!-- FPS -->
                         <div class="ctrl-group">
-                            <label>FPS</label>
+                            <label data-i18n="stats.fps">FPS</label>
                             <div class="btn-group" id="d-fps-group">
                                 <button data-value="15">15</button>
                                 <button data-value="30">30</button>
@@ -284,50 +291,49 @@
                 <!-- Image Controls -->
                 <div class="ctrl-panel win" id="image-ctrl-panel">
                     <div class="ctrl-header">
-                        <h3>🖼️ Imagen</h3>
+                        <h3 data-i18n="image.title">🖼️ Imagen</h3>
                     </div>
                     <div class="ctrl-body">
-                        <!-- Orientation (Camo-style lock) -->
-                        <div class="ctrl-group">
-                            <label>Orientación</label>
+                        <div class="ctrl-group" style="display:none;">
+                            <label data-i18n="camera.orientation">Orientación</label>
                             <div class="btn-group" id="d-orientation-group">
-                                <button data-value="auto" class="active">Auto</button>
-                                <button data-value="portrait">Vertical</button>
-                                <button data-value="landscape">Horizontal</button>
+                                <button data-value="auto" class="active" data-i18n="camera.auto">Auto</button>
+                                <button data-value="portrait" data-i18n="camera.portrait">Vertical</button>
+                                <button data-value="landscape" data-i18n="camera.landscape">Horizontal</button>
                             </div>
                         </div>
 
                         <!-- Filters -->
                         <div class="ctrl-group">
-                            <label>Filtro</label>
+                            <label data-i18n="image.filter">Filtro</label>
                             <select id="d-filter-select" class="ctrl-select">
-                                <option value="none">Normal</option>
-                                <option value="grayscale">Blanco y Negro</option>
-                                <option value="sepia">Sepia</option>
-                                <option value="vintage">Vintage</option>
-                                <option value="contrast">Alto Contraste</option>
-                                <option value="invert">Negativo</option>
-                                <option value="warm">Cálido</option>
-                                <option value="cool">Frío</option>
-                                <option value="saturate">Saturado</option>
+                                <option value="none" data-i18n="filters.none">Normal</option>
+                                <option value="grayscale" data-i18n="filters.grayscale">Blanco y Negro</option>
+                                <option value="sepia" data-i18n="filters.sepia">Sepia</option>
+                                <option value="vintage" data-i18n="filters.vintage">Vintage</option>
+                                <option value="contrast" data-i18n="filters.contrast">Alto Contraste</option>
+                                <option value="invert" data-i18n="filters.invert">Negativo</option>
+                                <option value="warm" data-i18n="filters.warm">Cálido</option>
+                                <option value="cool" data-i18n="filters.cool">Frío</option>
+                                <option value="saturate" data-i18n="filters.saturate">Saturado</option>
                             </select>
                         </div>
 
                         <!-- Brightness -->
                         <div class="ctrl-group">
-                            <label>Brillo <span id="d-brightness-val">0%</span></label>
+                            <label><span class="label-text" data-i18n="image.brightness">Brillo</span> <span id="d-brightness-val">0%</span></label>
                             <input type="range" id="d-brightness" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
 
                         <!-- Contrast -->
                         <div class="ctrl-group">
-                            <label>Contraste <span id="d-contrast-val">0%</span></label>
+                            <label><span class="label-text" data-i18n="image.contrast">Contraste</span> <span id="d-contrast-val">0%</span></label>
                             <input type="range" id="d-contrast" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
 
                         <!-- Saturation -->
                         <div class="ctrl-group">
-                            <label>Saturación <span id="d-saturation-val">0%</span></label>
+                            <label><span class="label-text" data-i18n="image.saturation">Saturación</span> <span id="d-saturation-val">0%</span></label>
                             <input type="range" id="d-saturation" class="pill" data-neutral="0" min="-100" max="100" value="0">
                         </div>
                     </div>
@@ -337,12 +343,12 @@
                 <!-- Beauty Controls -->
                 <div class="ctrl-panel win" id="beauty-panel">
                     <div class="ctrl-header">
-                        <h3>✨ Belleza</h3>
+                        <h3 data-i18n="beauty.title">✨ Belleza</h3>
                     </div>
                     <div class="ctrl-body">
                         <!-- On/off -->
                         <div class="ctrl-buttons-row cam-row">
-                            <button id="d-beauty-toggle" class="cam-icon-btn beauty-btn active" title="Filtro de belleza" aria-label="Filtro de belleza">
+                            <button id="d-beauty-toggle" class="cam-icon-btn beauty-btn active" data-i18n-title="beauty.toggle" data-i18n-aria="beauty.toggle" title="Filtro de belleza" aria-label="Filtro de belleza">
                                 <span>✨</span>
                             </button>
                         </div>
@@ -350,19 +356,19 @@
                         <div class="beauty-sliders">
                             <!-- Skin smoothing -->
                             <div class="ctrl-group">
-                                <label>Suavizar piel <span id="d-smooth-val">65%</span></label>
+                                <label><span class="label-text" data-i18n="beauty.smooth">Suavizar piel</span> <span id="d-smooth-val">65%</span></label>
                                 <input type="range" id="d-smooth" class="pill" data-neutral="0" min="0" max="100" value="65">
                             </div>
 
                             <!-- Skin brightening -->
                             <div class="ctrl-group">
-                                <label>Blanquear piel <span id="d-glow-val">35%</span></label>
+                                <label><span class="label-text" data-i18n="beauty.glow">Blanquear piel</span> <span id="d-glow-val">35%</span></label>
                                 <input type="range" id="d-glow" class="pill" data-neutral="0" min="0" max="100" value="35">
                             </div>
 
                             <!-- Skin sharpness (fine detail) -->
                             <div class="ctrl-group">
-                                <label>Nitidez <span id="d-sharp-val">40%</span></label>
+                                <label><span class="label-text" data-i18n="beauty.sharp">Nitidez</span> <span id="d-sharp-val">40%</span></label>
                                 <input type="range" id="d-sharp" class="pill" data-neutral="0" min="0" max="100" value="40">
                             </div>
                         </div>
@@ -373,24 +379,24 @@
                 <!-- Overlays Panel -->
                 <div class="ctrl-panel win" id="overlay-panel">
                     <div class="ctrl-header">
-                        <h3>🎨 Overlays</h3>
+                        <h3 data-i18n="overlays.title">🎨 Overlays</h3>
                     </div>
                     <div class="ctrl-body">
                         <!-- Text Overlay -->
                         <div class="ctrl-group">
-                            <label>Texto Overlay</label>
-                            <input type="text" id="d-overlay-text" class="ctrl-input" placeholder="Escribe un texto...">
+                            <label data-i18n="overlays.text">Texto Overlay</label>
+                            <input type="text" id="d-overlay-text" class="ctrl-input" data-i18n-placeholder="overlays.placeholder" placeholder="Escribe un texto...">
                         </div>
                         <div class="ctrl-group">
                             <label class="ctrl-check">
                                 <input type="checkbox" id="d-overlay-timestamp">
-                                Mostrar fecha/hora
+                                <span data-i18n="overlays.timestamp">Mostrar fecha/hora</span>
                             </label>
                         </div>
                         <div class="ctrl-group">
                             <label class="ctrl-check">
                                 <input type="checkbox" id="d-chroma-key">
-                                Chroma Key (green screen)
+                                <span data-i18n="overlays.chroma">Chroma Key (green screen)</span>
                             </label>
                         </div>
                     </div>
@@ -400,14 +406,14 @@
                 <!-- Virtual Camera -->
                 <div class="ctrl-panel win" id="vcam-panel">
                     <div class="ctrl-header">
-                        <h3>🎥 Cámara Virtual</h3>
+                        <h3 data-i18n="vcam.title">🎥 Cámara Virtual</h3>
                     </div>
                     <div class="ctrl-body">
-                        <p class="obs-desc">Tu teléfono aparece como <strong id="vcam-device">OBS Virtual Camera</strong> en Teams, Zoom y Meet.</p>
-                        <button id="btn-vcam" class="btn-primary obs-virtual-btn">
+                        <p class="obs-desc" id="vcam-desc"></p>
+                        <button id="btn-vcam" class="btn-primary obs-virtual-btn" data-i18n="vcam.start">
                             🎥 Activar cámara virtual
                         </button>
-                        <div id="vcam-status" class="obs-status">Selecciona "Lensvia" en tu app de videollamada.</div>
+                        <div id="vcam-status" class="obs-status" data-i18n="vcam.statusDefault">Selecciona "Lensvia" en tu app de videollamada.</div>
                     </div>
                     <div class="win-resizer"></div>
                 </div>
@@ -418,6 +424,7 @@
     <script src="/socket.io/socket.io.js"></script>
     <script src="/shared/constants.js"></script>
     <script src="/shared/webrtc.js"></script>
+    <script src="/shared/i18n.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

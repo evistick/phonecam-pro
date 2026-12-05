@@ -6,6 +6,8 @@
 (function () {
     'use strict';
 
+    const LOCK_LANDSCAPE = true;
+
     // ─── State ──────────────────────────────────────────────
     // Puerto HTTP del servidor donde se conecta la app nativa (sin TLS). Antes
     // estaba escrito como número suelto en varios sitios.
@@ -18,6 +20,7 @@
         knownPeers: new Set(),
         roomId: null,
         roomKey: null,
+        lastAutoJoin: null,
         serverUrl: null,
         stream: null,
         audioContext: null,
@@ -37,10 +40,11 @@ facingMode: 'environment', // 'user' or 'environment'
         reconnecting: false,
         statsVisible: false,
         settingsVisible: false,
-        orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
+        orientation: 'landscape',
         blackout: false,
         beautyOn: false,
         connectTimer: null,
+        lastConnState: 'disconnected',
         autoJoinTimer: null,
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
     };
@@ -56,15 +60,59 @@ facingMode: 'environment', // 'user' or 'environment'
     const connectionLabel = $('#connection-label');
     const batteryLevel = $('#battery-level');
     const resolutionLabel = $('#resolution-label');
+    localVideo.addEventListener('resize', updateResolutionLabel);
     const statsOverlay = $('#stats-overlay');
     const settingsPanel = $('#settings-panel');
     const beautyToggle = $('#beauty-toggle');
     const quickBeautyBtn = $('#btn-quick-beauty');
 
+    // ─── Idioma ─────────────────────────────────────────────
+    function initI18n() {
+        const i18n = window.LensviaI18n;
+        if (!i18n) return;
+        // En la app nativa no hay QR, pero un enlace directo puede traer ?lang=.
+        const paramLang = i18n.normalizeLang(new URLSearchParams(location.search).get('lang'));
+        if (paramLang && (!i18n.hasStoredLang() || !i18n.isManualLang())) {
+            i18n.setLang(paramLang);
+        } else {
+            i18n.init();
+        }
+        document.title = i18n.t('mobile.title');
+        buildLangSelect();
+        document.addEventListener('lensvia:langchange', () => {
+            document.title = i18n.t('mobile.title');
+            updateConnectionUI(state.lastConnState || 'disconnected');
+            syncBeautyUI();
+            syncFullscreenUI();
+            syncBlackoutUI();
+        });
+    }
+
+    function buildLangSelect() {
+        const sel = $('#lang-select');
+        const i18n = window.LensviaI18n;
+        if (!sel || !i18n) return;
+        sel.innerHTML = '';
+        i18n.LANGUAGES.forEach((lang) => {
+            const opt = document.createElement('option');
+            opt.value = lang.code;
+            opt.textContent = lang.label;
+            sel.appendChild(opt);
+        });
+        sel.value = i18n.getLang();
+        sel.addEventListener('change', () => i18n.setLang(sel.value, { manual: true }));
+        document.addEventListener('lensvia:langchange', () => { sel.value = i18n.getLang(); });
+    }
+
     // ─── Initialize ─────────────────────────────────────────
     const LAST_ROOM_KEY = 'lensvia-last-room';
 
     function init() {
+        // Idioma antes que nada: la pantalla de conexión y los avisos ya salen
+        // traducidos. En la app nativa no hay QR: manda la última elección o
+        // el idioma del sistema.
+        initI18n();
+
         // Migración por renombre PhoneCam → Lensvia: conserva sala, ID y servidor.
         try {
             if (!localStorage.getItem('lensvia-last-room') && localStorage.getItem('phonecam-last-room')) {
@@ -101,16 +149,16 @@ facingMode: 'environment', // 'user' or 'environment'
             if (prev && prev.room) {
                 state.roomId = prev.room;
                 if (prev.key) state.roomKey = prev.key;
-                showStatus('Reconectando a la sesión anterior...', '');
+                showStatus(t('mobile.reconnectPrev'), '');
                 connect();
             } else if (savedServer) {
                 // App nativa: sin QR. Se conecta y el servidor manda la sala
                 // activa con 'auto-join' para entrar sola.
-                showStatus('Conectando a tu PC...', '');
+                showStatus(t('native.connectingPc'), '');
                 connect();
             } else {
                 // Primer uso: hay que decirle la IP del PC una vez.
-                showStatus('Ingresa la IP de tu PC', '');
+                showStatus(t('native.enterIp'), '');
             }
         }
 
@@ -332,9 +380,21 @@ facingMode: 'environment', // 'user' or 'environment'
         state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (response) => {
             if (response.error) {
                 const sinClave = response.code === 'NEED_KEY';
+                const oferta = state.lastAutoJoin;
+                // La sala guardada ya no existe, pero el servidor ofreció la
+                // activa: entrar a esa en vez de obligar a tocar Conectar.
+                if (!sinClave && oferta && oferta.roomId && oferta.roomId !== state.roomId) {
+                    state.roomId = oferta.roomId;
+                    state.roomKey = oferta.key;
+                    state.lastAutoJoin = null;
+                    saveRoom(state.roomId, state.roomKey);
+                    showStatus(t('native.roomUpdated'), 'success');
+                    joinRoom();
+                    return;
+                }
                 showStatus(sinClave
-                    ? 'Código incorrecto. Revisa la sala en el PC.'
-                    : 'Sala no encontrada. Revisa la sala en el PC.', 'error');
+                    ? t('native.wrongCode')
+                    : t('native.roomNotFound'), 'error');
                 connectBtn.disabled = false;
                 returnToConnect();
                 try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) { /* noop */ }
@@ -342,10 +402,27 @@ facingMode: 'environment', // 'user' or 'environment'
                 try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
                 return;
             }
-            showStatus('Conectado, iniciando cámara...', 'success');
+            showStatus(t('mobile.connectedStarting'), 'success');
             startCamera();
             registerDevice();
         });
+    }
+
+    // Acepta "192.168.1.5", "192.168.1.5:3001" o una URL completa y devuelve
+    // una URL limpia sin barra final. Sin puerto usa el HTTP de la app nativa.
+    function normalize(server) {
+        server = server.trim();
+        if (!server) return null;
+        if (!/^https?:\/\//i.test(server)) {
+            server = 'http://' + server;
+        }
+        const schemeEnd = server.indexOf('://') + 3;
+        const hostAndPath = server.slice(schemeEnd);
+        const slash = hostAndPath.indexOf('/');
+        const host = slash === -1 ? hostAndPath : hostAndPath.slice(0, slash);
+        const path = slash === -1 ? '' : hostAndPath.slice(slash);
+        const hostWithPort = /:\d+$/.test(host) ? host : host + ':' + NATIVE_HTTP_PORT;
+        return (server.slice(0, schemeEnd) + hostWithPort + path).replace(/\/+$/, '');
     }
 
     function connect(explicitRoom) {
@@ -367,14 +444,14 @@ facingMode: 'environment', // 'user' or 'environment'
         }
 
         if (!serverUrl) {
-            showStatus('Ingresa la IP de tu PC', 'error');
+            showStatus(t('native.enterIp'), 'error');
             return;
         }
 
         localStorage.setItem('lensvia-server', serverUrl);
         state.serverUrl = serverUrl;
 
-        showStatus('Conectando...', '');
+        showStatus(t('mobile.connecting'), '');
         connectBtn.disabled = true;
 
         // Evita sockets duplicados si se llama dos veces seguidas
@@ -402,7 +479,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (state.connectTimer) clearTimeout(state.connectTimer);
         state.connectTimer = setTimeout(() => {
             if (!state.socket || state.socket.connected) return;
-            showStatus('Conectando... verifica la IP, sigo reintentando', 'error');
+            showStatus(t('mobile.connectingIp'), 'error');
             connectBtn.disabled = false;
         }, 12000);
 
@@ -412,11 +489,11 @@ facingMode: 'environment', // 'user' or 'environment'
             registerDevice();
             if (!state.roomId) {
                 // Sin sala todavía: esperar a que el servidor mande la activa.
-                showStatus('Buscando la sala del PC...', '');
+                showStatus(t('native.searchingRoom'), '');
                 if (state.autoJoinTimer) clearTimeout(state.autoJoinTimer);
                 state.autoJoinTimer = setTimeout(() => {
                     if (!state.roomId) {
-                        showStatus('No hay ninguna sala abierta. Abre Lensvia en el PC y vuelve a entrar.', 'error');
+                        showStatus(t('native.noRoomOpen'), 'error');
                     }
                 }, 10000);
                 return;
@@ -427,23 +504,25 @@ facingMode: 'environment', // 'user' or 'environment'
         // El servidor manda la sala activa cuando la app se abre sin QR.
         state.socket.on('auto-join', (data) => {
             if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
-            if (state.roomId || !data || !data.roomId) return;
-            state.roomId = String(data.roomId).toUpperCase();
-            state.roomKey = data.key || null;
+            if (!data || !data.roomId) return;
+            state.lastAutoJoin = { roomId: String(data.roomId).toUpperCase(), key: data.key || null };
+            if (state.roomId) return;
+            state.roomId = state.lastAutoJoin.roomId;
+            state.roomKey = state.lastAutoJoin.key;
             saveRoom(state.roomId, state.roomKey);
-            showStatus('Sala encontrada, iniciando cámara...', 'success');
+            showStatus(t('native.roomFound'), 'success');
             joinRoom();
         });
 
         state.socket.on('connect_error', () => {
-            showStatus('Error de conexión al servidor', 'error');
+            showStatus(t('mobile.serverError'), 'error');
             connectBtn.disabled = false;
         });
 
         state.socket.on('disconnect', () => {
             updateConnectionUI('disconnected');
             if (!state.reconnecting) {
-                showStatus('Desconectado del servidor', 'error');
+                showStatus(t('mobile.serverDisconnected'), 'error');
             }
         });
 
@@ -475,7 +554,7 @@ facingMode: 'environment', // 'user' or 'environment'
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_KEY_KEY); } catch (e) {}
                     try { localStorage.removeItem(LAST_TS_KEY); } catch (e) {}
-                    showStatus('La sala ya no existe. Abre Lensvia en el PC y vuelve a entrar.', 'error');
+                    showStatus(t('native.roomGone'), 'error');
                     returnToConnect();
                     return;
                 }
@@ -496,6 +575,9 @@ facingMode: 'environment', // 'user' or 'environment'
                 state.knownPeers.add(data.id);
                 if (state.stream) {
                     addPeer(data.id);
+                }
+                if (data.role === 'desktop') {
+                    state.socket.emit('camera-status', { micOn: state.micOn });
                 }
             }
         });
@@ -546,7 +628,7 @@ facingMode: 'environment', // 'user' or 'environment'
             if (d < bestD) { bestD = d; best = k; }
         }
         state.currentResolution = best;
-        resolutionLabel.textContent = `${s.width}x${s.height}`;
+        updateResolutionLabel();
         document.querySelectorAll('#resolution-group .toggle-btn').forEach(b => {
             b.classList.toggle('active', b.dataset.value === best);
         });
@@ -561,6 +643,29 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // ─── Camera ─────────────────────────────────────────────
+    // iOS muestra el permiso nativo al abrir la app (AppDelegate). Si el
+    // auto-join llega mientras el usuario aún está respondiendo al diálogo,
+    // getUserMedia puede fallar con NotAllowedError. En vez de rendirse, se
+    // reintenta unos segundos: al aceptar, la cámara arranca sola.
+    async function openCameraWhenAllowed(prefs) {
+        let lastErr = null;
+        for (let i = 0; i < 6; i++) {
+            try {
+                return await openCameraStream(prefs);
+            } catch (e) {
+                lastErr = e;
+                const esperando = e && (
+                    e.name === 'NotAllowedError' ||
+                    e.name === 'NotReadableError' ||
+                    e.name === 'AbortError'
+                );
+                if (!esperando) throw e;
+                await new Promise((r) => setTimeout(r, 1500));
+            }
+        }
+        throw lastErr;
+    }
+
     async function startCamera() {
     // Activar la pantalla de cámara de inmediato.
     connectScreen.classList.remove('active');
@@ -568,7 +673,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     try {
             const res = LENSVIA.RESOLUTIONS[state.currentResolution];
-            state.stream = await openCameraStream({
+            state.stream = await openCameraWhenAllowed({
                 facingMode: state.facingMode,
                 width: { ideal: res.width },
                 height: { ideal: res.height },
@@ -581,12 +686,12 @@ facingMode: 'environment', // 'user' or 'environment'
 
             const videoTrack = state.stream.getVideoTracks()[0];
             state.rawVideoTrack = videoTrack;
-            syncQualityUI();
 
             // La cámara arranca ya en la orientación que toque (en "Auto",
             // según cómo esté sostenido el teléfono) y se queda escuchando
             // los giros mientras dure la conexión.
             await applyOrientation(state.orientation);
+            syncQualityUI();
             watchDeviceOrientation();
 
             setupAudioProcessing();
@@ -604,7 +709,12 @@ facingMode: 'environment', // 'user' or 'environment'
 
         } catch (err) {
             console.error('Camera error:', err);
-            showStatus('Error al acceder a la cámara: ' + err.message, 'error');
+            // Si iOS denegó el permiso, se explica dónde activarlo; al volver
+            // a conectar la app lo reintenta sola (el prompt real ya lo mostró iOS).
+            const denegado = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+            showStatus(denegado
+                ? t('native.permissionDenied')
+                : t('native.cameraError', { msg: err.message }), 'error');
             connectBtn.disabled = false;
             cameraScreen.classList.remove('active');
             connectScreen.classList.add('active');
@@ -685,7 +795,11 @@ facingMode: 'environment', // 'user' or 'environment'
         };
 
         state.rtcs[peerId] = rtc;
-        rtc.addStreamAndOffer(state.stream);
+        rtc.addStreamAndOffer(state.stream).then(() => {
+            const cap = (LENSVIA.BITRATE_BY_RES && LENSVIA.BITRATE_BY_RES[state.currentResolution])
+                || LENSVIA.BITRATE.high * 1000;
+            rtc.setVideoLimits({ maxBitrate: cap, maxFramerate: state.currentFPS }).catch(() => {});
+        }).catch(() => {});
     }
 
     function removePeer(peerId) {
@@ -844,7 +958,7 @@ facingMode: 'environment', // 'user' or 'environment'
     function syncBeautyUI() {
         const cfg = state.beautyConfig;
         beautyToggle.classList.toggle('active', !!cfg.on);
-        beautyToggle.textContent = cfg.on ? 'Activado' : 'Desactivado';
+        beautyToggle.textContent = cfg.on ? t('settings.beautyOn') : t('settings.beautyOff');
         if (quickBeautyBtn) quickBeautyBtn.classList.toggle('active', !!cfg.on);
     }
 
@@ -863,7 +977,7 @@ facingMode: 'environment', // 'user' or 'environment'
             // En iPhone (Safari/WKWebView) no hay linterna: el boton avisa en
             // vez de no hacer nada en silencio.
             console.warn('Flash not supported on this lens');
-            showStatus('Este dispositivo no tiene flash controlable', 'error');
+            showStatus(t('toast.noFlash'), 'error');
             return;
         }
 
@@ -907,6 +1021,11 @@ facingMode: 'environment', // 'user' or 'environment'
             btn.classList.remove('active');
             icon.textContent = '🔇';
         }
+
+        // El PC debe reflejar el estado real del micrófono del teléfono.
+        if (state.socket) {
+            state.socket.emit('camera-status', { micOn: state.micOn });
+        }
     }
 
     function toggleStats() {
@@ -928,23 +1047,10 @@ facingMode: 'environment', // 'user' or 'environment'
 
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
         if (track) {
-            // ideal: estable en todos los teléfonos (exact peleaba con el
-            // sensor: congelaba y reportaba rarezas como 2714x1526).
-            // El ahorro real viene del tope de bitrate de abajo.
-            // Las dimensiones se piden YA GIRADAS si se está en vertical, para
-            // que cambiar de resolución no rompa la orientación.
-            const d = dimsForOrientation(desiredOrientation());
-            try {
-                await track.applyConstraints({
-                    width: { ideal: d.width },
-                    height: { ideal: d.height }
-                });
-            } catch (e) {
-                console.warn('Resolution change error:', e);
-            }
+            await applyVideoProfile(track);
 
-            const settings = track.getSettings();
-            resolutionLabel.textContent = `${settings.width}x${settings.height}`;
+            updateResolutionLabel();
+            setTimeout(updateResolutionLabel, 300);
             applyPreviewOrientation(realTrackOrientation());
         }
 
@@ -967,13 +1073,9 @@ facingMode: 'environment', // 'user' or 'environment'
 
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
         if (track) {
-            try {
-                await track.applyConstraints({
-                    frameRate: { ideal: fps }
-                });
-            } catch (e) {
-                console.warn('FPS change error:', e);
-            }
+            await applyVideoProfile(track);
+            updateResolutionLabel();
+            setTimeout(updateResolutionLabel, 300);
         }
 
         for (const id of Object.keys(state.rtcs)) {
@@ -1043,6 +1145,7 @@ facingMode: 'environment', // 'user' or 'environment'
     // Orientación efectiva que se quiere ahora: la forzada por el PC, o la
     // física del teléfono si estamos en "Auto".
     function desiredOrientation() {
+        if (LOCK_LANDSCAPE) return 'landscape';
         if (state.orientation === 'portrait') return 'portrait';
         if (state.orientation === 'landscape') return 'landscape';
         return physicalOrientation();
@@ -1054,6 +1157,43 @@ facingMode: 'environment', // 'user' or 'environment'
         return orientation === 'portrait'
             ? { width: res.height, height: res.width }
             : { width: res.width, height: res.height };
+    }
+
+    function videoProfileConstraints() {
+        const d = dimsForOrientation(desiredOrientation());
+        return {
+            width: { ideal: d.width, max: d.width },
+            height: { ideal: d.height, max: d.height },
+            frameRate: { ideal: state.currentFPS, max: state.currentFPS }
+        };
+    }
+
+    async function applyVideoProfile(track) {
+        if (!track) return;
+        try {
+            await track.applyConstraints(videoProfileConstraints());
+        } catch (e) {
+            const d = dimsForOrientation(desiredOrientation());
+            try {
+                await track.applyConstraints({
+                    width: { ideal: d.width },
+                    height: { ideal: d.height },
+                    frameRate: { ideal: state.currentFPS }
+                });
+            } catch (e2) {
+                console.warn('Video profile error:', e2);
+            }
+        }
+    }
+
+    function updateResolutionLabel() {
+        if (localVideo.videoWidth && localVideo.videoHeight) {
+            resolutionLabel.textContent = `${localVideo.videoWidth}x${localVideo.videoHeight}`;
+            return;
+        }
+        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
+        const s = track && track.getSettings ? track.getSettings() : null;
+        if (s && s.width && s.height) resolutionLabel.textContent = `${s.width}x${s.height}`;
     }
 
     // Lo que la cámara REALMENTE está mandando ahora mismo.
@@ -1074,22 +1214,15 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     async function applyOrientation(mode) {
+        if (LOCK_LANDSCAPE) mode = 'landscape';
         state.orientation = mode;
         document.querySelectorAll('#orientation-group .toggle-btn').forEach(b => {
             b.classList.toggle('active', b.dataset.value === mode);
         });
 
-        const desired = desiredOrientation();
         const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
 
-        if (track) {
-            const d = dimsForOrientation(desired);
-            try {
-                await track.applyConstraints({ width: { ideal: d.width }, height: { ideal: d.height } });
-            } catch (e) {
-                console.warn('Orientation change error:', e);
-            }
-        }
+        if (track) await applyVideoProfile(track);
 
         // Manda lo que la cámara entregó de verdad: hay teléfonos que giran
         // solos según cómo se sostienen, y otros que ignoran las dimensiones
@@ -1103,7 +1236,8 @@ facingMode: 'environment', // 'user' or 'environment'
                 orientation: mode,
                 realOrientation: real,
                 width: (s && s.width) || 0,
-                height: (s && s.height) || 0
+                height: (s && s.height) || 0,
+                micOn: state.micOn
             });
         }
         return real;
@@ -1113,6 +1247,11 @@ facingMode: 'environment', // 'user' or 'environment'
     // para no pedir la cámara en cada pompadeo del sensor.
     let orientRotateTimer = null;
     function onDeviceRotate() {
+        if (LOCK_LANDSCAPE) {
+            clearTimeout(orientRotateTimer);
+            orientRotateTimer = setTimeout(() => { applyOrientation('landscape'); }, 400);
+            return;
+        }
         if (state.orientation !== 'auto') return;
         clearTimeout(orientRotateTimer);
         orientRotateTimer = setTimeout(() => { applyOrientation('auto'); }, 400);
@@ -1125,27 +1264,28 @@ facingMode: 'environment', // 'user' or 'environment'
         }
     }
 
-    function toggleBlackout() {
-        state.blackout = !state.blackout;
+    function syncBlackoutUI() {
         const overlay = $('#blackout-overlay');
         const btn = $('#btn-blackout-quick');
+        if (!overlay || !btn) return;
         if (state.blackout) {
             overlay.style.display = 'flex';
-            if (btn) {
-                btn.classList.add('active');
-                btn.querySelector('span').textContent = '☀️';
-                btn.querySelector('small').textContent = 'Ver';
-            }
-            if (navigator.wakeLock) {
-                navigator.wakeLock.request('screen').catch(() => {});
-            }
+            btn.classList.add('active');
+            btn.querySelector('span').textContent = '☀️';
+            btn.querySelector('small').textContent = t('ctrl.show');
         } else {
             overlay.style.display = 'none';
-            if (btn) {
-                btn.classList.remove('active');
-                btn.querySelector('span').textContent = '🌙';
-                btn.querySelector('small').textContent = 'Negra';
-            }
+            btn.classList.remove('active');
+            btn.querySelector('span').textContent = '🌙';
+            btn.querySelector('small').textContent = t('ctrl.black');
+        }
+    }
+
+    function toggleBlackout() {
+        state.blackout = !state.blackout;
+        syncBlackoutUI();
+        if (state.blackout && navigator.wakeLock) {
+            navigator.wakeLock.request('screen').catch(() => {});
         }
         if (state.socket) {
             state.socket.emit('camera-status', { blackout: state.blackout });
@@ -1162,14 +1302,14 @@ facingMode: 'environment', // 'user' or 'environment'
             const el = doc.documentElement;
             const req = el.requestFullscreen || el.webkitRequestFullscreen;
             if (!req) {
-                showStatus('Tu navegador no permite pantalla completa', 'error');
+                showStatus(t('toast.fullscreenUnsupported'), 'error');
                 return;
             }
             try {
                 const p = req.call(el);
-                if (p && p.catch) p.catch(() => showStatus('No se pudo activar pantalla completa', 'error'));
+                if (p && p.catch) p.catch(() => showStatus(t('toast.fullscreenFail'), 'error'));
             } catch (e) {
-                showStatus('No se pudo activar pantalla completa', 'error');
+                showStatus(t('toast.fullscreenFail'), 'error');
             }
         }
     }
@@ -1180,7 +1320,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (btn) btn.classList.toggle('active', on);
         const ico = $('#fullscreen-icon');
         if (ico) ico.textContent = on ? '🗗' : '⛶';
-        if (btn) btn.querySelector('small').textContent = on ? 'Salir' : 'Pantalla';
+        if (btn) btn.querySelector('small').textContent = on ? t('ctrl.screenExit') : t('ctrl.screen');
     }
 
     async function applyZoom() {
@@ -1314,23 +1454,27 @@ facingMode: 'environment', // 'user' or 'environment'
     function updateConnectionUI(connState) {
         document.body.classList.remove('ui-hidden');
         connectionIndicator.className = 'indicator';
+        state.lastConnState = connState;
         switch (connState) {
             case 'connected':
                 connectionIndicator.classList.add('connected');
-                connectionLabel.textContent = 'Conectado';
+                connectionLabel.textContent = t('conn.connected');
                 break;
             case 'connecting':
             case 'new':
                 connectionIndicator.classList.add('connecting');
-                connectionLabel.textContent = 'Conectando...';
+                connectionLabel.textContent = t('conn.connecting');
                 break;
             default:
                 connectionIndicator.classList.add('disconnected');
-                connectionLabel.textContent = 'Desconectado';
+                connectionLabel.textContent = t('conn.disconnected');
         }
     }
 
     function updateStatsUI(stats) {
+        if (stats.video && stats.video.width && stats.video.height) {
+            resolutionLabel.textContent = `${stats.video.width}x${stats.video.height}`;
+        }
         if (!state.statsVisible) return;
         $('#stat-resolution').textContent = stats.video.width ?
             `${stats.video.width}×${stats.video.height}` : '--';
@@ -1365,7 +1509,7 @@ facingMode: 'environment', // 'user' or 'environment'
         cameraScreen.classList.remove('active');
         connectScreen.classList.add('active');
         connectBtn.disabled = false;
-        showStatus('Desconectado', '');
+        showStatus(t('native.disconnected'), '');
     }
 
     // ─── Keep Awake & Lifecycle ─────────────────────────────
@@ -1423,7 +1567,7 @@ facingMode: 'environment', // 'user' or 'environment'
         state.beautyConfig.on = false;
         state.beautyConfig.faceMode = true;
         syncBeautyUI();
-        if (beautyToggle) beautyToggle.textContent = 'Error belleza';
+        if (beautyToggle) beautyToggle.textContent = t('beauty.error');
     });
 
     document.addEventListener('DOMContentLoaded', () => {

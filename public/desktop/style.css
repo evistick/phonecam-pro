@@ -32,7 +32,7 @@
     --radius: 10px;
     --radius-sm: 7px;
     --radius-xs: 5px;
-    --font: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+    --font: 'Inter', -apple-system, 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans SC', 'Yu Gothic UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
     --font-mono: 'JetBrains Mono', 'SF Mono', monospace;
     --header-height: 44px;
     --transition: 0.2s cubic-bezier(0.4, 0, 0.2, 1);
@@ -180,18 +180,21 @@ body.is-maximized #app {
 }
 
 .logo-img {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     display: block;
-    object-fit: contain;
+    object-fit: cover;
+    border-radius: 6px;
     flex-shrink: 0;
-    /* El PNG es el glifo blanco con fondo transparente: en tema oscuro brilla
-       solo, en el claro se invierte para que quede oscuro sobre el header. */
-    filter: drop-shadow(0 0 7px rgba(255, 255, 255, 0.22));
+    box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.16),
+        0 0 10px rgba(120, 180, 255, 0.24);
 }
 
 [data-theme="light"] .logo-img {
-    filter: invert(1) drop-shadow(0 0 7px rgba(0, 0, 0, 0.18));
+    box-shadow:
+        0 0 0 1px rgba(0, 0, 0, 0.12),
+        0 2px 6px rgba(0, 0, 0, 0.18);
 }
 
 .logo-text {
@@ -262,6 +265,103 @@ body.is-maximized #app {
 .icon-btn:hover {
     background: var(--bg-hover);
     border-color: var(--border-active);
+}
+
+/* ─── Selector de idioma ───────────────────────────────── */
+.lang-menu {
+    position: relative;
+    /* El header entero es "drag": sin esto, al pulsar el menú se
+       arrastraría la ventana en vez de abrirse. */
+    -webkit-app-region: no-drag;
+}
+
+.lang-btn {
+    width: auto;
+    gap: 4px;
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.lang-globe {
+    font-size: 12px;
+    line-height: 1;
+}
+
+.lang-code {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.4px;
+    color: var(--text-secondary);
+}
+
+.lang-btn[aria-expanded="true"] .lang-code {
+    color: var(--accent);
+}
+
+.lang-dropdown {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 300;
+    min-width: 184px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px;
+    background: var(--bg-card-solid);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow-lg);
+}
+
+.lang-dropdown[hidden] {
+    display: none;
+}
+
+.lang-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 7px 9px;
+    background: none;
+    border: 0;
+    border-radius: 7px;
+    color: var(--text-primary);
+    font-family: var(--font);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--transition);
+}
+
+.lang-option:hover,
+.lang-option:focus-visible {
+    background: var(--bg-hover);
+    outline: none;
+}
+
+.lang-option[aria-selected="true"] {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.lang-option .lang-check {
+    opacity: 0;
+    font-size: 11px;
+}
+
+.lang-option[aria-selected="true"] .lang-check {
+    opacity: 1;
+}
+
+.lang-option .lang-native {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* Embedded Windows caption buttons (minimize / maximize / close) */
@@ -1266,6 +1366,17 @@ input[type="range"].pill:disabled {
     color: var(--accent-light);
     font-family: var(--font-mono);
     font-size: 10px;
+}
+
+/* El texto traducido va en su propio span para no perder el valor numérico;
+   no debe heredar el float del valor. */
+.ctrl-group > label .label-text {
+    float: none;
+    color: inherit;
+    font-family: var(--font);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
 }
 
 /* Compact wide camera panel */

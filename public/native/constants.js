@@ -46,16 +46,16 @@ const LENSVIA = {
         low:    500,
         medium: 1500,
         high:   4000,
-        ultra:  8000
+        ultra:  12000
     },
 
     // Tope de bitrate REAL por resolución (bps): al cambiar resolución
     // también cambia el tope del transmisor, si no seguiría a 8Mbps.
     BITRATE_BY_RES: {
         '480p':  1500000,
-        '720p':  3500000,
-        '1080p': 6000000,
-        '4k':    12000000
+        '720p':  4000000,
+        '1080p': 12000000,
+        '4k':    30000000
     },
 
     // Socket events

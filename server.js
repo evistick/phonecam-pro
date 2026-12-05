@@ -272,11 +272,14 @@ app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     // La IP se recalcula en vivo para que refleje la red actual.
     const ip = getServerIP();
     const key = rooms.get(room) ? rooms.get(room).secret : '';
+    // El escritorio manda su idioma para que el móvil abra ya traducido.
+    const langParam = typeof req.query.lang === 'string' ? req.query.lang.slice(0, 12) : '';
+    const langQuery = langParam ? `&lang=${encodeURIComponent(langParam)}` : '';
     // El QR abre el puerto HTTP auxiliar a propósito: así Safari nunca enseña
     // el aviso de "sitio no seguro". La página móvil comprueba el certificado
     // y salta sola al HTTPS (con la misma sala y clave) cuando ya es de
     // confianza. La app nativa también usa este mismo puerto HTTP.
-    const entryUrl = `http://${ip}:${HTTP_PORT}/mobile/?room=${room}&key=${encodeURIComponent(key)}`;
+    const entryUrl = `http://${ip}:${HTTP_PORT}/mobile/?room=${room}&key=${encodeURIComponent(key)}${langQuery}`;
     try {
         const opts = { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } };
         const qr = await QRCode.toDataURL(entryUrl, opts);

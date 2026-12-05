@@ -14,18 +14,18 @@
     <!-- Connection Screen -->
     <div id="connect-screen" class="screen active">
         <div id="manual-container" class="connect-container">
-            <div class="app-icon">📸</div>
+            <img class="app-icon" src="icon.png" alt="Lensvia">
             <h1>Lensvia</h1>
-            <p class="subtitle">Conecta tu iPhone al PC</p>
-            <p class="hint">La sala se detecta sola al conectar</p>
+            <p class="subtitle" data-i18n="native.subtitle">Conecta tu iPhone al PC</p>
+            <p class="hint" data-i18n="native.hint">La sala se detecta sola al conectar</p>
 
             <div class="input-group">
-                <label for="server-input">IP de tu PC</label>
+                <label for="server-input" data-i18n="native.ipLabel">IP de tu PC</label>
                 <input type="text" id="server-input" placeholder="192.168.3.6" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false">
             </div>
 
             <button id="connect-btn" class="btn-primary">
-                <span class="btn-icon">🔗</span> Conectar
+                <span class="btn-icon">🔗</span> <span data-i18n="native.connect">Conectar</span>
             </button>
 
             <div id="connect-status" class="status-msg"></div>
@@ -43,58 +43,58 @@
             <div id="status-bar">
                 <div class="status-left">
                     <span id="connection-indicator" class="indicator disconnected"></span>
-                    <span id="connection-label">Desconectado</span>
+                    <span id="connection-label" data-i18n="conn.disconnected">Desconectado</span>
                 </div>
                 <div class="status-right">
                     <span id="battery-icon">🔋</span>
                     <span id="battery-level">--</span>
-                    <span id="resolution-label">--</span>
+                    <span id="resolution-label" data-i18n-title="settings.resolutionSent" title="Resolución enviada al PC">--</span>
                 </div>
             </div>
 
             <!-- Stats Overlay -->
             <div id="stats-overlay" class="hidden">
-                <div class="stat-row"><span>Resolución</span><span id="stat-resolution">--</span></div>
-                <div class="stat-row"><span>FPS</span><span id="stat-fps">--</span></div>
-                <div class="stat-row"><span>Bitrate</span><span id="stat-bitrate">--</span></div>
-                <div class="stat-row"><span>Latencia</span><span id="stat-latency">--</span></div>
+                <div class="stat-row"><span data-i18n="stats.resolution">Resolución</span><span id="stat-resolution">--</span></div>
+                <div class="stat-row"><span data-i18n="stats.fps">FPS</span><span id="stat-fps">--</span></div>
+                <div class="stat-row"><span data-i18n="stats.bitrate">Bitrate</span><span id="stat-bitrate">--</span></div>
+                <div class="stat-row"><span data-i18n="stats.latency">Latencia</span><span id="stat-latency">--</span></div>
             </div>
         </div>
 
         <!-- Bottom Controls -->
         <div id="controls-bar">
             <div class="quick-actions">
-                <button id="btn-switch-camera" class="ctrl-btn" title="Cambiar cámara">
+                <button id="btn-switch-camera" class="ctrl-btn" data-i18n-title="camera.switch" title="Cambiar cámara">
                     <span>🔄</span>
-                    <small>Cámara</small>
+                    <small data-i18n="ctrl.camera">Cámara</small>
                 </button>
-                <button id="btn-flash" class="ctrl-btn" title="Flash">
+                <button id="btn-flash" class="ctrl-btn" data-i18n-title="camera.flash" title="Flash">
                     <span id="flash-icon">⚡</span>
-                    <small>Flash</small>
+                    <small data-i18n="ctrl.flash">Flash</small>
                 </button>
-                <button id="btn-mic" class="ctrl-btn active" title="Micrófono">
+                <button id="btn-mic" class="ctrl-btn active" data-i18n-title="camera.mic" title="Micrófono">
                     <span id="mic-icon">🎤</span>
-                    <small>Mic</small>
+                    <small data-i18n="ctrl.mic">Mic</small>
                 </button>
-                <button id="btn-stats" class="ctrl-btn" title="Estadísticas">
+                <button id="btn-stats" class="ctrl-btn" data-i18n-title="ctrl.statsTitle" title="Estadísticas">
                     <span>📊</span>
-                    <small>Stats</small>
+                    <small data-i18n="ctrl.stats">Stats</small>
                 </button>
-                <button id="btn-quick-beauty" class="ctrl-btn" title="Belleza (act/desact)">
+                <button id="btn-quick-beauty" class="ctrl-btn" data-i18n-title="ctrl.beautyTitle" title="Belleza (activar/desactivar)">
                     <span>✨</span>
-                    <small>Belleza</small>
+                    <small data-i18n="ctrl.beauty">Belleza</small>
                 </button>
-                <button id="btn-fullscreen" class="ctrl-btn" title="Pantalla completa">
+                <button id="btn-fullscreen" class="ctrl-btn" data-i18n-title="video.fullscreen" title="Pantalla completa">
                     <span id="fullscreen-icon">⛶</span>
-                    <small>Pantalla</small>
+                    <small data-i18n="ctrl.screen">Pantalla</small>
                 </button>
-                <button id="btn-blackout-quick" class="ctrl-btn" title="Pantalla negra (sigue transmitiendo)">
+                <button id="btn-blackout-quick" class="ctrl-btn" data-i18n-title="ctrl.blackoutTitle" title="Pantalla negra (sigue transmitiendo)">
                     <span>🌙</span>
-                    <small>Negra</small>
+                    <small data-i18n="ctrl.black">Negra</small>
                 </button>
-                <button id="btn-settings" class="ctrl-btn" title="Ajustes">
+                <button id="btn-settings" class="ctrl-btn" data-i18n-title="ctrl.settings" title="Ajustes">
                     <span>⚙️</span>
-                    <small>Ajustes</small>
+                    <small data-i18n="ctrl.settings">Ajustes</small>
                 </button>
             </div>
         </div>
@@ -105,13 +105,19 @@
         <!-- Settings Panel -->
         <div id="settings-panel" class="panel hidden">
             <div class="panel-header">
-                <h3>Ajustes de Cámara</h3>
+                <h3 data-i18n="settings.title">Ajustes de Cámara</h3>
                 <button id="btn-close-settings" class="close-btn">✕</button>
             </div>
             <div class="panel-body">
+                <!-- Language -->
+                <div class="setting-group">
+                    <label for="lang-select" data-i18n="settings.language">Idioma</label>
+                    <select id="lang-select" class="lang-select"></select>
+                </div>
+
                 <!-- Resolution -->
                 <div class="setting-group">
-                    <label>Resolución</label>
+                    <label data-i18n="camera.resolution">Resolución</label>
                     <div class="toggle-group" id="resolution-group">
                         <button data-value="480p" class="toggle-btn">480p</button>
                         <button data-value="720p" class="toggle-btn">720p</button>
@@ -122,7 +128,7 @@
 
                 <!-- FPS -->
                 <div class="setting-group">
-                    <label>FPS</label>
+                    <label data-i18n="stats.fps">FPS</label>
                     <div class="toggle-group" id="fps-group">
                         <button data-value="15" class="toggle-btn">15</button>
                         <button data-value="30" class="toggle-btn">30</button>
@@ -132,77 +138,76 @@
 
                 <!-- Filters -->
                 <div class="setting-group">
-                    <label>Filtro</label>
+                    <label data-i18n="image.filter">Filtro</label>
                     <div class="filter-grid" id="filter-group">
-                        <button data-value="none" class="filter-btn active">Normal</button>
-                        <button data-value="grayscale" class="filter-btn">B&N</button>
-                        <button data-value="sepia" class="filter-btn">Sepia</button>
-                        <button data-value="vintage" class="filter-btn">Vintage</button>
-                        <button data-value="contrast" class="filter-btn">Contraste</button>
-                        <button data-value="invert" class="filter-btn">Negativo</button>
-                        <button data-value="warm" class="filter-btn">Cálido</button>
-                        <button data-value="cool" class="filter-btn">Frío</button>
-                        <button data-value="saturate" class="filter-btn">Saturado</button>
+                        <button data-value="none" class="filter-btn active" data-i18n="filters.none">Normal</button>
+                        <button data-value="grayscale" class="filter-btn" data-i18n="filters.bwShort">B&N</button>
+                        <button data-value="sepia" class="filter-btn" data-i18n="filters.sepia">Sepia</button>
+                        <button data-value="vintage" class="filter-btn" data-i18n="filters.vintage">Vintage</button>
+                        <button data-value="contrast" class="filter-btn" data-i18n="filters.contrastShort">Contraste</button>
+                        <button data-value="invert" class="filter-btn" data-i18n="filters.invert">Negativo</button>
+                        <button data-value="warm" class="filter-btn" data-i18n="filters.warm">Cálido</button>
+                        <button data-value="cool" class="filter-btn" data-i18n="filters.cool">Frío</button>
+                        <button data-value="saturate" class="filter-btn" data-i18n="filters.saturate">Saturado</button>
                     </div>
                 </div>
 
                 <!-- Beauty (on-device iPhone) -->
                 <div class="setting-group">
-                    <label>Belleza (procesada en el iPhone)</label>
+                    <label data-i18n="settings.beautyDevice">Belleza (procesada en el iPhone)</label>
                     <div class="toggle-group" id="beauty-toggle-group">
-                        <button id="beauty-toggle" class="toggle-btn">Desactivado</button>
+                        <button id="beauty-toggle" class="toggle-btn" data-i18n="settings.beautyOff">Desactivado</button>
                     </div>
                 </div>
 
                 <!-- Zoom -->
                 <div class="setting-group" id="zoom-group" style="display:none;">
-                    <label>Zoom: <span id="zoom-value">1.0x</span></label>
+                    <label><span data-i18n="settings.zoom">Zoom</span>: <span id="zoom-value">1.0x</span></label>
                     <input type="range" id="zoom-slider" min="1" max="10" step="0.1" value="1">
                 </div>
 
                 <!-- Exposure -->
                 <div class="setting-group" id="exposure-group" style="display:none;">
-                    <label>Exposición: <span id="exposure-value">0</span></label>
+                    <label><span data-i18n="settings.exposure">Exposición</span>: <span id="exposure-value">0</span></label>
                     <input type="range" id="exposure-slider" min="-3" max="3" step="0.1" value="0">
                 </div>
 
                 <!-- Brightness -->
                 <div class="setting-group">
-                    <label>Brillo: <span id="brightness-value">100%</span></label>
+                    <label><span data-i18n="settings.brightness">Brillo</span>: <span id="brightness-value">100%</span></label>
                     <input type="range" id="brightness-slider" min="50" max="200" step="1" value="100">
                 </div>
 
                 <!-- Contrast -->
                 <div class="setting-group">
-                    <label>Contraste: <span id="contrast-value">100%</span></label>
+                    <label><span data-i18n="settings.contrast">Contraste</span>: <span id="contrast-value">100%</span></label>
                     <input type="range" id="contrast-slider" min="50" max="200" step="1" value="100">
                 </div>
 
                 <!-- Saturation -->
                 <div class="setting-group">
-                    <label>Saturación: <span id="saturation-value">100%</span></label>
+                    <label><span data-i18n="settings.saturation">Saturación</span>: <span id="saturation-value">100%</span></label>
                     <input type="range" id="saturation-slider" min="0" max="300" step="1" value="100">
                 </div>
 
-                <!-- Orientation (Camo-style lock) -->
-                <div class="setting-group">
-                    <label>Orientación</label>
+                <div class="setting-group" style="display:none;">
+                    <label data-i18n="settings.orientation">Orientación</label>
                     <div class="toggle-group" id="orientation-group">
-                        <button data-value="auto" class="toggle-btn active">Auto</button>
-                        <button data-value="portrait" class="toggle-btn">Vertical</button>
-                        <button data-value="landscape" class="toggle-btn">Horizontal</button>
+                        <button data-value="auto" class="toggle-btn active" data-i18n="camera.auto">Auto</button>
+                        <button data-value="portrait" class="toggle-btn" data-i18n="camera.portrait">Vertical</button>
+                        <button data-value="landscape" class="toggle-btn" data-i18n="camera.landscape">Horizontal</button>
                     </div>
                 </div>
 
                 <!-- Mic Gain -->
                 <div class="setting-group">
-                    <label>Ganancia Mic: <span id="gain-value">100%</span></label>
+                    <label><span data-i18n="settings.micGain">Ganancia Mic</span>: <span id="gain-value">100%</span></label>
                     <input type="range" id="gain-slider" min="0" max="300" step="1" value="100">
                 </div>
 
                 <!-- Disconnect -->
                 <div class="setting-group">
-                    <button id="btn-disconnect" class="btn-danger">Desconectar</button>
+                    <button id="btn-disconnect" class="btn-danger" data-i18n="settings.disconnect">Desconectar</button>
                 </div>
             </div>
         </div>
@@ -210,12 +215,13 @@
 
     <!-- Black screen mode overlay (Camo-style screen off) -->
     <div id="blackout-overlay" style="display:none;">
-        <span id="blackout-tap">Toque para reactivar</span>
+        <span id="blackout-tap" data-i18n="blackout.tap">Toque para reactivar</span>
     </div>
 
     <script src="socket.io.js"></script>
     <script src="constants.js"></script>
     <script src="webrtc.js"></script>
+    <script src="i18n.js"></script>
     <script type="module" src="vendor/mediapipe/boot.js"></script>
     <script src="beauty.js"></script>
     <script src="app.js"></script>
