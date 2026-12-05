@@ -154,6 +154,7 @@ facingMode: 'environment', // 'user' or 'environment'
         // traducidos. En la app nativa no hay QR: manda la última elección o
         // el idioma del sistema.
         initI18n();
+        loadBeautyConfig();
 
         // Migración por renombre PhoneCam → Lensvia: conserva sala, ID y servidor.
         try {
@@ -220,6 +221,18 @@ facingMode: 'environment', // 'user' or 'environment'
         if (quickBeauty) quickBeauty.addEventListener('click', toggleMenuBeauty);
         const quickSettings = $('#quick-settings');
         if (quickSettings) quickSettings.addEventListener('click', () => setMenuTab('settings'));
+
+        // Herramientas nuevas
+        const featureFilter = $('#feature-filter');
+        if (featureFilter) featureFilter.addEventListener('click', () => {
+            enterCaptureMode();
+            // La cámara puede tardar en arrancar; la hoja no depende de ella.
+            setTimeout(openFilterSheet, 400);
+        });
+        const featurePhoto = $('#feature-photo');
+        if (featurePhoto) featurePhoto.addEventListener('click', () => openEditor('photo'));
+        const featureVideo = $('#feature-video');
+        if (featureVideo) featureVideo.addEventListener('click', () => openEditor('video'));
 
         // Escáner QR del PC (pantalla de conexión)
         const qrLaunch = $('#btn-scan-qr');
@@ -394,7 +407,8 @@ facingMode: 'environment', // 'user' or 'environment'
             applyMicGain(val / 100);
         });
 
-        buildCaptureFilters();
+        bindFilterSheet();
+        bindEditor();
         updateCaptureUI();
         showScreen('menu');
         setMenuTab('home');
@@ -1392,14 +1406,124 @@ facingMode: 'environment', // 'user' or 'environment'
         }
     }
 
+    const BEAUTY_CFG_KEY = 'lensvia-beauty-config';
+
+    function clampBeautyValue(v, fallback) {
+        const n = Number(v);
+        if (!isFinite(n)) return fallback;
+        return Math.max(0, Math.min(100, Math.round(n)));
+    }
+
+    function loadBeautyConfig() {
+        try {
+            const raw = localStorage.getItem(BEAUTY_CFG_KEY);
+            if (!raw) return;
+            const saved = JSON.parse(raw);
+            if (!saved || typeof saved !== 'object') return;
+            state.beautyConfig.smooth = clampBeautyValue(saved.smooth, state.beautyConfig.smooth);
+            state.beautyConfig.glow = clampBeautyValue(saved.glow, state.beautyConfig.glow);
+            state.beautyConfig.sharp = clampBeautyValue(saved.sharp, state.beautyConfig.sharp);
+            state.beautyConfig.faceMode = saved.faceMode === undefined ? state.beautyConfig.faceMode : !!saved.faceMode;
+        } catch (e) { /* noop */ }
+    }
+
+    function saveBeautyConfig() {
+        try {
+            const cfg = state.beautyConfig;
+            localStorage.setItem(BEAUTY_CFG_KEY, JSON.stringify({
+                smooth: cfg.smooth,
+                glow: cfg.glow,
+                sharp: cfg.sharp,
+                faceMode: cfg.faceMode
+            }));
+        } catch (e) { /* noop */ }
+    }
+
     function applyBeautyConfig(cfg) {
         state.beautyConfig = Object.assign({}, state.beautyConfig, cfg);
+        saveBeautyConfig();
         if (cfg.on && !state.beautyOn) {
             startBeauty();
         } else if (!cfg.on && state.beautyOn) {
             stopBeauty();
         } else if (state.beautyOn) {
             LensviaBeauty.configure(state.beautyConfig);
+        }
+        syncFilterSheet();
+    }
+
+    // Un slider del filtro: activa la belleza (si hace falta) y aplica en
+    // caliente sobre la cámara de captura.
+    function setBeautyParam(key, value) {
+        state.beautyConfig[key] = value;
+        saveBeautyConfig();
+        if (!state.beautyConfig.on) {
+            state.beautyConfig.on = true;
+            syncBeautyUI();
+            updateCaptureBeautyUI();
+        }
+        try { LensviaBeauty.configure(state.beautyConfig); } catch (e) { /* noop */ }
+        if (state.mode === 'capture') {
+            queueCaptureBeautySync();
+        } else if (!state.beautyOn) {
+            startBeauty();
+        }
+        emitBeautyToPC();
+        syncFilterSheet();
+        syncSettingsView();
+    }
+
+    // ─── Hoja de configuración del filtro ──────────────────
+
+    function syncFilterSheet() {
+        const cfg = state.beautyConfig;
+        const pairs = [
+            ['fs-smooth', 'fs-smooth-val', cfg.smooth],
+            ['fs-glow', 'fs-glow-val', cfg.glow],
+            ['fs-sharp', 'fs-sharp-val', cfg.sharp]
+        ];
+        for (const [inputId, outId, value] of pairs) {
+            const input = document.getElementById(inputId);
+            const out = document.getElementById(outId);
+            if (input && !input.matches(':active')) input.value = value;
+            if (out) out.textContent = value;
+        }
+    }
+
+    function openFilterSheet() {
+        syncFilterSheet();
+        const sheet = $('#filter-sheet');
+        if (sheet) sheet.classList.remove('hidden');
+        document.body.classList.add('sheet-open');
+    }
+
+    function closeFilterSheet() {
+        const sheet = $('#filter-sheet');
+        if (sheet) sheet.classList.add('hidden');
+        document.body.classList.remove('sheet-open');
+    }
+
+    function bindFilterSheet() {
+        const sheet = $('#filter-sheet');
+        if (!sheet) return;
+        const close = $('#filter-sheet-close');
+        if (close) close.addEventListener('click', closeFilterSheet);
+        const scrim = sheet.querySelector('.filter-sheet-scrim');
+        if (scrim) scrim.addEventListener('click', closeFilterSheet);
+        const done = $('#filter-sheet-done');
+        if (done) done.addEventListener('click', closeFilterSheet);
+
+        const sliders = [
+            ['fs-smooth', 'smooth'],
+            ['fs-glow', 'glow'],
+            ['fs-sharp', 'sharp']
+        ];
+        for (const [id, key] of sliders) {
+            const input = document.getElementById(id);
+            if (!input) continue;
+            input.addEventListener('input', () => {
+                setBeautyParam(key, clampBeautyValue(input.value, state.beautyConfig[key]));
+            });
         }
     }
 
@@ -1913,6 +2037,8 @@ facingMode: 'environment', // 'user' or 'environment'
         if (flip) flip.addEventListener('click', switchCaptureCamera);
         const beauty = $('#capture-beauty');
         if (beauty) beauty.addEventListener('click', toggleCaptureBeauty);
+        const filterSettings = $('#capture-filter-settings');
+        if (filterSettings) filterSettings.addEventListener('click', openFilterSheet);
         const shutter = $('#capture-shutter');
         if (shutter) shutter.addEventListener('click', onCaptureShutter);
         const photoMode = $('#capture-mode-photo');
@@ -1929,30 +2055,9 @@ facingMode: 'environment', // 'user' or 'environment'
         if (save) save.addEventListener('click', shareCaptureFile);
     }
 
-    function buildCaptureFilters() {
-        const host = $('#capture-filters');
-        if (!host) return;
-        host.innerHTML = '';
-        CAPTURE_FILTERS.forEach((f) => {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'filter-chip' + (state.captureFilter === f.id ? ' active' : '');
-            btn.dataset.filter = f.id;
-            btn.setAttribute('data-i18n', f.i18n);
-            btn.textContent = t(f.i18n);
-            btn.addEventListener('click', () => setCaptureFilter(f.id));
-            host.appendChild(btn);
-        });
-    }
-
-    function setCaptureFilter(name) {
-        state.captureFilter = CAPTURE_FILTER_INDEX[name] === undefined ? 'none' : name;
-        const def = LENSVIA.FILTERS[state.captureFilter] || LENSVIA.FILTERS.none;
-        if (captureVideo) captureVideo.style.filter = def.css === 'none' ? '' : def.css;
-        document.querySelectorAll('#capture-filters .filter-chip').forEach((btn) => {
-            btn.classList.toggle('active', btn.dataset.filter === state.captureFilter);
-        });
-    }
+    // Los filtros de color (B&N, sepia…) se retiraron de la cámara: ahora el
+    // único ajuste es Belleza (suavizado/blanqueo/nitidez) desde la hoja de
+    // configuración. El índice se conserva porque el render WebGL lo usa.
 
     function setCaptureMode(mode) {
         if (state.captureRecording) return;
@@ -1993,7 +2098,6 @@ facingMode: 'environment', // 'user' or 'environment'
     async function enterCaptureMode() {
         if (state.mode === 'scan') teardownScanSession();
         showScreen('capture');
-        setCaptureFilter(state.captureFilter || 'none');
         updateCaptureUI();
         await startCaptureCamera();
     }
@@ -2956,6 +3060,488 @@ facingMode: 'environment', // 'user' or 'environment'
         if (state.captureToastTimer) {
             clearTimeout(state.captureToastTimer);
             state.captureToastTimer = null;
+        }
+    }
+
+    // ─── Editor de foto y video ─────────────────────────────
+    // Aplica brillo, contraste, saturación y calidez con WebGL (el filtro de
+    // canvas 2D no existe en WKWebView) y exporta la foto o el video editado.
+
+    const editor = {
+        kind: null,
+        url: null,
+        raf: 0,
+        token: 0,
+        ready: false,
+        gl: null,
+        glInfo: null,
+        image: null,
+        video: null,
+        params: { brightness: 0, contrast: 100, saturation: 100, warmth: 0 },
+        recording: false,
+        recorder: null,
+        chunks: [],
+        audioCtx: null
+    };
+
+    const EDITOR_VERT = [
+        'attribute vec2 aPos;',
+        'varying vec2 vUv;',
+        'void main() { vUv = (aPos + 1.0) * 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }'
+    ].join('\n');
+
+    const EDITOR_FRAG = [
+        'precision highp float;',
+        'varying vec2 vUv;',
+        'uniform sampler2D uTex;',
+        'uniform float uBrightness;',
+        'uniform float uContrast;',
+        'uniform float uSaturation;',
+        'uniform float uWarmth;',
+        'void main() {',
+        '  vec3 c = texture2D(uTex, vUv).rgb;',
+        '  c += uBrightness;',
+        '  c = (c - 0.5) * uContrast + 0.5;',
+        '  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));',
+        '  c = mix(vec3(l), c, uSaturation);',
+        '  c.r += uWarmth * 0.12;',
+        '  c.g += uWarmth * 0.03;',
+        '  c.b -= uWarmth * 0.12;',
+        '  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);',
+        '}'
+    ].join('\n');
+
+    function editorCanvasEl() { return $('#editor-canvas'); }
+
+    function initEditorGL() {
+        if (editor.glInfo) return editor.glInfo;
+        const canvas = editorCanvasEl();
+        if (!canvas) return null;
+        let gl = null;
+        try {
+            gl = canvas.getContext('webgl', { alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+        } catch (e) { gl = null; }
+        if (!gl) return null;
+
+        function shader(type, src) {
+            const s = gl.createShader(type);
+            gl.shaderSource(s, src);
+            gl.compileShader(s);
+            return s;
+        }
+        const program = gl.createProgram();
+        gl.attachShader(program, shader(gl.VERTEX_SHADER, EDITOR_VERT));
+        gl.attachShader(program, shader(gl.FRAGMENT_SHADER, EDITOR_FRAG));
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            console.warn('Editor GL link:', gl.getProgramInfoLog(program));
+            return null;
+        }
+        gl.useProgram(program);
+
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        const aPos = gl.getAttribLocation(program, 'aPos');
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+
+        editor.gl = gl;
+        editor.glInfo = {
+            program,
+            tex,
+            uTex: gl.getUniformLocation(program, 'uTex'),
+            uBrightness: gl.getUniformLocation(program, 'uBrightness'),
+            uContrast: gl.getUniformLocation(program, 'uContrast'),
+            uSaturation: gl.getUniformLocation(program, 'uSaturation'),
+            uWarmth: gl.getUniformLocation(program, 'uWarmth')
+        };
+        return editor.glInfo;
+    }
+
+    function editorSource() {
+        return editor.kind === 'video' ? editor.video : editor.image;
+    }
+
+    function drawEditorFrame() {
+        const g = editor.glInfo;
+        const gl = editor.gl;
+        const canvas = editorCanvasEl();
+        const src = editorSource();
+        if (!g || !gl || !canvas || !src) return;
+        if (editor.kind === 'video' && src.readyState < 2) return;
+        if (editor.kind === 'photo' && !src.complete) return;
+
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.useProgram(g.program);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, g.tex);
+        try {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        } catch (e) {
+            return;
+        }
+        gl.uniform1i(g.uTex, 0);
+        gl.uniform1f(g.uBrightness, editor.params.brightness / 250);
+        gl.uniform1f(g.uContrast, editor.params.contrast / 100);
+        gl.uniform1f(g.uSaturation, editor.params.saturation / 100);
+        gl.uniform1f(g.uWarmth, editor.params.warmth / 100);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    function startEditorLoop() {
+        if (editor.raf) cancelAnimationFrame(editor.raf);
+        const tick = () => {
+            if (!editor.ready || editor.kind !== 'video' || !editor.video) { editor.raf = 0; return; }
+            if (editor.kind === 'video' && editor.video.readyState >= 2) drawEditorFrame();
+            editor.raf = requestAnimationFrame(tick);
+        };
+        editor.raf = requestAnimationFrame(tick);
+    }
+
+    function setEditorSize(w, h, max) {
+        const canvas = editorCanvasEl();
+        if (!canvas) return;
+        const scale = Math.min(1, max / Math.max(w, h));
+        canvas.width = Math.max(2, Math.round(w * scale));
+        canvas.height = Math.max(2, Math.round(h * scale));
+        if (editor.gl) editor.gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+
+    function syncEditorSliders() {
+        const pairs = [
+            ['ed-brightness', 'ed-brightness-val', editor.params.brightness],
+            ['ed-contrast', 'ed-contrast-val', editor.params.contrast],
+            ['ed-saturation', 'ed-saturation-val', editor.params.saturation],
+            ['ed-warmth', 'ed-warmth-val', editor.params.warmth]
+        ];
+        for (const [inputId, outId, value] of pairs) {
+            const input = document.getElementById(inputId);
+            const out = document.getElementById(outId);
+            if (input) input.value = value;
+            if (out) out.textContent = value;
+        }
+    }
+
+    function resetEditorParams() {
+        editor.params = { brightness: 0, contrast: 100, saturation: 100, warmth: 0 };
+        syncEditorSliders();
+    }
+
+    function showEditorToast(message) {
+        const el = $('#editor-toast');
+        if (!el) return;
+        el.textContent = message;
+        el.classList.add('show');
+        if (editor.toastTimer) clearTimeout(editor.toastTimer);
+        editor.toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    }
+
+    function setEditorBusy(busy) {
+        const save = $('#editor-save');
+        if (save) {
+            save.disabled = !!busy;
+            save.textContent = busy ? t('editor.exporting') : t('editor.save');
+        }
+    }
+
+    function clearEditorSource() {
+        editor.token += 1;
+        if (editor.raf) { cancelAnimationFrame(editor.raf); editor.raf = 0; }
+        if (editor.recorder && editor.recorder.state !== 'inactive') {
+            try { editor.recorder.onstop = null; editor.recorder.stop(); } catch (e) { /* noop */ }
+        }
+        editor.recorder = null;
+        editor.recording = false;
+        if (editor.video) {
+            try { editor.video.pause(); } catch (e) { /* noop */ }
+            try { editor.video.removeAttribute('src'); editor.video.load(); } catch (e) { /* noop */ }
+        }
+        if (editor.audioCtx) {
+            try { editor.audioCtx.close(); } catch (e) { /* noop */ }
+            editor.audioCtx = null;
+        }
+        if (editor.url) {
+            try { URL.revokeObjectURL(editor.url); } catch (e) { /* noop */ }
+            editor.url = null;
+        }
+        editor.image = null;
+        editor.video = null;
+        editor.ready = false;
+        const canvas = editorCanvasEl();
+        if (canvas) { canvas.width = 2; canvas.height = 2; }
+    }
+
+    function openEditor(kind) {
+        const overlay = $('#editor-overlay');
+        if (!overlay) return;
+        closeEditor(true);
+        editor.kind = kind === 'video' ? 'video' : 'photo';
+        resetEditorParams();
+        const title = $('#editor-title');
+        if (title) title.textContent = t(editor.kind === 'video' ? 'menu.editVideo' : 'menu.editPhoto');
+        const empty = $('#editor-empty');
+        if (empty) empty.classList.remove('hidden');
+        overlay.classList.remove('hidden');
+        document.body.classList.add('editor-open');
+        setEditorBusy(false);
+        syncEditorSliders();
+
+        const file = $('#editor-file');
+        if (file) {
+            file.value = '';
+            file.accept = editor.kind === 'video' ? 'video/*' : 'image/*';
+            // Dispara el selector dentro del gesto del usuario.
+            try { file.click(); } catch (e) { /* noop */ }
+        }
+    }
+
+    function closeEditor(silent) {
+        const overlay = $('#editor-overlay');
+        if (overlay) overlay.classList.add('hidden');
+        document.body.classList.remove('editor-open');
+        clearEditorSource();
+        if (!silent && editor.toastTimer) { clearTimeout(editor.toastTimer); editor.toastTimer = null; }
+        const toast = $('#editor-toast');
+        if (toast) toast.classList.remove('show');
+    }
+
+    function loadEditorFile(file) {
+        if (!file) return;
+        clearEditorSource();
+        resetEditorParams();
+        editor.url = URL.createObjectURL(file);
+        const empty = $('#editor-empty');
+        if (empty) empty.classList.add('hidden');
+        setEditorBusy(true);
+
+        if (editor.kind === 'video' || /^video\//i.test(file.type)) {
+            editor.kind = 'video';
+            const v = $('#editor-video');
+            if (!v) return;
+            editor.video = v;
+            v.muted = true;
+            v.loop = true;
+            v.playsInline = true;
+            v.setAttribute('playsinline', '');
+            v.src = editor.url;
+            const onReady = async () => {
+                v.removeEventListener('loadedmetadata', onReady);
+                setEditorSize(v.videoWidth || 1280, v.videoHeight || 720, 1280);
+                if (!initEditorGL()) {
+                    setEditorBusy(false);
+                    showEditorToast(t('editor.glError'));
+                    return;
+                }
+                editor.ready = true;
+                setEditorBusy(false);
+                try { await v.play(); } catch (e) { /* noop */ }
+                startEditorLoop();
+            };
+            v.addEventListener('loadedmetadata', onReady);
+        } else {
+            editor.kind = 'photo';
+            const img = $('#editor-image');
+            if (!img) return;
+            editor.image = img;
+            img.onload = () => {
+                setEditorSize(img.naturalWidth || 1280, img.naturalHeight || 720, 1600);
+                if (!initEditorGL()) {
+                    setEditorBusy(false);
+                    showEditorToast(t('editor.glError'));
+                    return;
+                }
+                editor.ready = true;
+                drawEditorFrame();
+                setEditorBusy(false);
+            };
+            img.onerror = () => { setEditorBusy(false); showEditorToast(t('editor.error')); };
+            img.src = editor.url;
+        }
+    }
+
+    function pickRecorderMimeSafe() {
+        try { return pickRecorderMime(); } catch (e) { return ''; }
+    }
+
+    async function shareEditorFile(blob, name) {
+        const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+        const nav = navigator;
+        if (nav.share && typeof nav.canShare === 'function') {
+            try {
+                if (nav.canShare({ files: [file] })) {
+                    await nav.share({ files: [file], title: 'Lensvia' });
+                    return;
+                }
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+            }
+        }
+        try {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = name;
+            a.rel = 'noopener';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+        } catch (e) {
+            showEditorToast(t('capture.shareError'));
+        }
+    }
+
+    async function editorSave() {
+        if (!editor.ready) { showEditorToast(t('editor.empty')); return; }
+        if (editor.kind === 'photo') {
+            const canvas = editorCanvasEl();
+            drawEditorFrame();
+            const blob = await new Promise((resolve) => {
+                if (!canvas || !canvas.toBlob) { resolve(null); return; }
+                canvas.toBlob(resolve, 'image/jpeg', 0.95);
+            });
+            if (!blob) { showEditorToast(t('editor.error')); return; }
+            showEditorToast(t('editor.saved'));
+            await shareEditorFile(blob, `lensvia-edit-${Date.now()}.jpg`);
+            return;
+        }
+        await exportEditorVideo();
+    }
+
+    async function exportEditorVideo() {
+        if (editor.recording) return;
+        const v = editor.video;
+        const canvas = editorCanvasEl();
+        if (!v || !canvas) return;
+        if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
+            showEditorToast(t('editor.videoUnsupported'));
+            return;
+        }
+
+        editor.recording = true;
+        const token = ++editor.token;
+        setEditorBusy(true);
+        showEditorToast(t('editor.exporting'));
+        if (editor.raf) { cancelAnimationFrame(editor.raf); editor.raf = 0; }
+        v.loop = false;
+        try { v.pause(); } catch (e) { /* noop */ }
+        try { v.currentTime = 0; } catch (e) { /* noop */ }
+
+        const videoStream = canvas.captureStream(30);
+        const tracks = videoStream.getVideoTracks().slice();
+
+        try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) {
+                const ctx = new AC();
+                editor.audioCtx = ctx;
+                v.muted = false;
+                const srcNode = ctx.createMediaElementSource(v);
+                const dest = ctx.createMediaStreamDestination();
+                srcNode.connect(dest);
+                tracks.push(...dest.stream.getAudioTracks());
+                if (ctx.state === 'suspended') await ctx.resume();
+            }
+        } catch (e) {
+            console.warn('Editor audio capture unavailable:', e);
+        }
+
+        const mime = pickRecorderMimeSafe();
+        let recorder = null;
+        try {
+            recorder = new MediaRecorder(new MediaStream(tracks), mime ? { mimeType: mime } : {});
+        } catch (e) {
+            try { recorder = new MediaRecorder(new MediaStream(tracks)); } catch (e2) {
+                editor.recording = false;
+                setEditorBusy(false);
+                showEditorToast(t('editor.videoUnsupported'));
+                return;
+            }
+        }
+
+        editor.recorder = recorder;
+        editor.chunks = [];
+        recorder.ondataavailable = (event) => {
+            if (token === editor.token && event.data && event.data.size) editor.chunks.push(event.data);
+        };
+        recorder.onstop = async () => {
+            if (token !== editor.token) return;
+            editor.recording = false;
+            editor.recorder = null;
+            setEditorBusy(false);
+            const type = recorder.mimeType || mime || 'video/mp4';
+            const ext = /mp4/i.test(type) ? 'mp4' : 'webm';
+            const blob = new Blob(editor.chunks, { type });
+            editor.chunks = [];
+            v.muted = true;
+            v.loop = true;
+            try { v.currentTime = 0; } catch (e) { /* noop */ }
+            try { await v.play(); } catch (e) { /* noop */ }
+            startEditorLoop();
+            if (blob.size) {
+                showEditorToast(t('editor.saved'));
+                await shareEditorFile(blob, `lensvia-edit-${Date.now()}.${ext}`);
+            } else {
+                showEditorToast(t('editor.error'));
+            }
+        };
+
+        const stopOnEnd = () => {
+            if (recorder.state !== 'inactive') { try { recorder.stop(); } catch (e) { /* noop */ } }
+        };
+        v.addEventListener('ended', stopOnEnd, { once: true });
+
+        try {
+            startEditorLoop();
+            recorder.start();
+            await v.play();
+        } catch (e) {
+            console.error('Video export error:', e);
+            if (recorder.state !== 'inactive') { try { recorder.stop(); } catch (e2) { /* noop */ } }
+            editor.recording = false;
+            setEditorBusy(false);
+            showEditorToast(t('editor.error'));
+        }
+    }
+
+    function bindEditor() {
+        const close = $('#editor-close');
+        if (close) close.addEventListener('click', () => closeEditor(false));
+        const pick = $('#editor-pick');
+        if (pick) pick.addEventListener('click', () => $('#editor-file')?.click());
+        const save = $('#editor-save');
+        if (save) save.addEventListener('click', editorSave);
+        const file = $('#editor-file');
+        if (file) file.addEventListener('change', () => {
+            const f = file.files && file.files[0];
+            if (f) loadEditorFile(f);
+            else setEditorBusy(false);
+        });
+
+        const sliders = [
+            ['ed-brightness', 'brightness'],
+            ['ed-contrast', 'contrast'],
+            ['ed-saturation', 'saturation'],
+            ['ed-warmth', 'warmth']
+        ];
+        for (const [id, key] of sliders) {
+            const input = document.getElementById(id);
+            if (!input) continue;
+            input.addEventListener('input', () => {
+                editor.params[key] = parseInt(input.value, 10) || 0;
+                const out = document.getElementById(id + '-val');
+                if (out) out.textContent = editor.params[key];
+                if (editor.kind === 'photo') drawEditorFrame();
+            });
         }
     }
 
