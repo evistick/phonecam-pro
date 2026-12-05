@@ -121,6 +121,7 @@ facingMode: 'environment', // 'user' or 'environment'
             syncFullscreenUI();
             syncBlackoutUI();
             updateCaptureUI();
+            syncHomeStatus();
         });
     }
 
@@ -208,11 +209,70 @@ facingMode: 'environment', // 'user' or 'environment'
         });
         $('#settings-beauty').addEventListener('click', toggleMenuBeauty);
 
+        // Home: pills de estado y accesos rápidos
+        const homePc = $('#home-status-pc');
+        if (homePc) homePc.addEventListener('click', () => enterScanMode({ manual: true }));
+        const homeBeauty = $('#home-status-beauty');
+        if (homeBeauty) homeBeauty.addEventListener('click', toggleMenuBeauty);
+        const quickQr = $('#quick-qr');
+        if (quickQr) quickQr.addEventListener('click', openQrScanner);
+        const quickBeauty = $('#quick-beauty');
+        if (quickBeauty) quickBeauty.addEventListener('click', toggleMenuBeauty);
+        const quickSettings = $('#quick-settings');
+        if (quickSettings) quickSettings.addEventListener('click', () => setMenuTab('settings'));
+
+        // Escáner QR del PC (pantalla de conexión)
+        const qrLaunch = $('#btn-scan-qr');
+        if (qrLaunch) qrLaunch.addEventListener('click', openQrScanner);
+        const qrClose = $('#qr-close');
+        if (qrClose) qrClose.addEventListener('click', () => closeQrScanner(false));
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !$('#qr-overlay')?.classList.contains('hidden')) {
+                closeQrScanner(false);
+            }
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && !$('#qr-overlay')?.classList.contains('hidden')) {
+                closeQrScanner(false);
+            }
+        });
+
+        // Feedback táctil global: el botón crece un poco al pulsarlo.
+        document.addEventListener('pointerdown', (e) => {
+            const btn = e.target && e.target.closest
+                ? e.target.closest('button, .menu-card, .nav-item, .quick-tile, .filter-chip')
+                : null;
+            if (!btn || btn.disabled) return;
+            if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            btn.classList.remove('tap-pop');
+            void btn.offsetWidth;
+            btn.classList.add('tap-pop');
+        }, { passive: true });
+        document.addEventListener('animationend', (e) => {
+            if (e.animationName === 'tap-pop' && e.target && e.target.classList) {
+                e.target.classList.remove('tap-pop');
+            }
+        });
+
         // Event listeners
         connectBtn.addEventListener('click', () => connect());
         if (serverInput) {
             serverInput.addEventListener('keypress', (e) => {
                 if (e.key === 'Enter') connect();
+            });
+            // Permite escribir puntos (IP) y ":" (IP:puerto); el teclado
+            // decimal de iOS ya muestra el punto.
+            serverInput.addEventListener('input', () => {
+                const clean = sanitizeServerValue(serverInput.value);
+                if (clean !== serverInput.value) {
+                    const pos = serverInput.selectionStart;
+                    serverInput.value = clean;
+                    const next = Math.max(0, (pos || clean.length) - (serverInput.value.length - clean.length));
+                    try { serverInput.setSelectionRange(next, next); } catch (e) { /* noop */ }
+                }
+            });
+            serverInput.addEventListener('blur', () => {
+                serverInput.value = sanitizeServerValue(serverInput.value).replace(/[.:]+$/, '');
             });
         }
 
@@ -390,6 +450,7 @@ facingMode: 'environment', // 'user' or 'environment'
         const scroller = $('.menu-scroll');
         if (scroller) scroller.scrollTop = 0;
         if (settings) syncSettingsView();
+        syncHomeStatus();
     }
 
     function syncSettingsView() {
@@ -399,20 +460,208 @@ facingMode: 'environment', // 'user' or 'environment'
         if (sel && window.LensviaI18n) sel.value = window.LensviaI18n.getLang();
     }
 
+    // ─── Inicio: estado + accesos rápidos ──────────────────
+
+    function syncHomeStatus() {
+        const online = !!(state.socket && state.socket.connected && state.roomId);
+        const pcText = $('#home-pc-text');
+        if (pcText) pcText.textContent = online ? t('home.pcConnected') : t('home.pcOffline');
+        const pcPill = $('#home-status-pc');
+        if (pcPill) pcPill.classList.toggle('online', online);
+
+        const on = !!state.beautyConfig.on;
+        const bText = $('#home-beauty-text');
+        if (bText) bText.textContent = t(on ? 'home.beautyOn' : 'home.beautyOff');
+        const bPill = $('#home-status-beauty');
+        if (bPill) bPill.classList.toggle('on', on);
+    }
+
+    // ─── Escáner QR (sincronizar con la app de escritorio) ─
+
+    let qrStream = null;
+    let qrRAF = 0;
+    let qrToken = 0;
+    let qrLastCheck = 0;
+
+    function setQrHint(text, type) {
+        const el = $('#qr-hint');
+        if (!el) return;
+        el.textContent = text;
+        el.classList.remove('error', 'success');
+        if (type) el.classList.add(type);
+    }
+
+    async function openQrScanner() {
+        const overlay = $('#qr-overlay');
+        if (!overlay) return;
+        closeQrScanner(true);
+        qrToken += 1;
+        const token = qrToken;
+        qrLastCheck = 0;
+        overlay.classList.remove('hidden');
+        document.body.classList.add('qr-open');
+        setQrHint(t('native.qrScanning'));
+
+        if (!window.jsQR) {
+            setQrHint(t('native.qrCameraError'), 'error');
+            return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            setQrHint(t('native.qrCameraError'), 'error');
+            return;
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: {
+                    facingMode: { ideal: 'environment' },
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 }
+                }
+            });
+            if (token !== qrToken) {
+                stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (e) { /* noop */ } });
+                return;
+            }
+            qrStream = stream;
+            const video = $('#qr-video');
+            if (video) {
+                video.srcObject = stream;
+                try { await video.play(); } catch (e) { /* noop */ }
+            }
+            scanQrFrame(token);
+        } catch (e) {
+            console.warn('QR camera error:', e);
+            setQrHint(t('native.qrCameraError'), 'error');
+        }
+    }
+
+    function closeQrScanner(silent) {
+        qrToken += 1;
+        if (qrRAF) { cancelAnimationFrame(qrRAF); qrRAF = 0; }
+        if (qrStream) {
+            qrStream.getTracks().forEach((tr) => { try { tr.stop(); } catch (e) { /* noop */ } });
+            qrStream = null;
+        }
+        const video = $('#qr-video');
+        if (video) video.srcObject = null;
+        const overlay = $('#qr-overlay');
+        if (overlay) overlay.classList.add('hidden');
+        document.body.classList.remove('qr-open');
+        if (!silent) setQrHint(t('native.qrHint'));
+    }
+
+    function scanQrFrame(token) {
+        if (token !== qrToken) return;
+        const video = $('#qr-video');
+        const canvas = $('#qr-canvas');
+        if (!video || !canvas || !window.jsQR) return;
+
+        const now = performance.now();
+        if (now - qrLastCheck > 110 && video.readyState >= 2 && video.videoWidth) {
+            qrLastCheck = now;
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const scale = Math.min(1, 640 / vw);
+            const w = Math.round(vw * scale);
+            const h = Math.round(vh * scale);
+            if (canvas.width !== w || canvas.height !== h) {
+                canvas.width = w;
+                canvas.height = h;
+            }
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(video, 0, 0, w, h);
+            let code = null;
+            try {
+                const img = ctx.getImageData(0, 0, w, h);
+                code = window.jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
+            } catch (e) { /* frame no listo */ }
+
+            if (code && code.data) {
+                if (applyQrPayload(code.data)) return;
+                setQrHint(t('native.qrInvalid'), 'error');
+            }
+        }
+        qrRAF = requestAnimationFrame(() => scanQrFrame(token));
+    }
+
+    function applyQrPayload(text) {
+        const raw = String(text || '').trim();
+        if (!raw) return false;
+        let url = null;
+        try { url = new URL(raw); } catch (e) { url = null; }
+        if (!url || !/^https?:$/.test(url.protocol) || !url.hostname) return false;
+
+        const room = (url.searchParams.get('room') || '').trim().toUpperCase();
+        const key = url.searchParams.get('key') || '';
+        const lang = url.searchParams.get('lang') || '';
+        const host = url.hostname;
+        const port = url.port;
+
+        // Si ya había una conexión a otro PC, se corta para no quedarse
+        // pegado a la sala anterior.
+        if (state.socket && state.socket.connected) {
+            try { state.socket.disconnect(); } catch (e) { /* noop */ }
+            state.socket = null;
+        }
+
+        const input = $('#server-input');
+        if (input) input.value = port && port !== String(NATIVE_HTTP_PORT) ? `${host}:${port}` : host;
+        state.serverUrl = null;
+
+        if (room) {
+            state.roomId = room;
+            state.roomKey = key || null;
+            saveRoom(room, key);
+        }
+        if (lang && window.LensviaI18n) {
+            try { window.LensviaI18n.setLang(lang, { manual: false }); } catch (e) { /* noop */ }
+        }
+
+        closeQrScanner(true);
+        showScreen('connect');
+        syncHomeStatus();
+        showStatus(t('native.qrSynced'), 'success');
+        setTimeout(() => {
+            if (state.screen === 'connect') connect();
+        }, 420);
+        return true;
+    }
+
+    // La IP solo admite dígitos, puntos y ":" (para IP:puerto). En el teclado
+    // decimal de iOS ya aparece el punto, así se puede escribir 192.168.1.20.
+    function sanitizeServerValue(raw) {
+        return String(raw || '')
+            .replace(/,/g, '.')
+            .replace(/[^0-9.:]/g, '')
+            .replace(/\.{2,}/g, '.')
+            .slice(0, 45);
+    }
+
     function toggleMenuBeauty() {
         applyBeautyConfig({ on: !state.beautyConfig.on });
         syncBeautyUI();
         updateCaptureBeautyUI();
         syncSettingsView();
+        syncHomeStatus();
         emitBeautyToPC();
     }
 
-    function enterScanMode() {
+    function enterScanMode(opts) {
+        const manual = !!(opts && opts.manual);
         if (state.mode === 'capture') {
             showScreen('menu');
             stopCaptureSession();
         }
         showScreen('connect');
+
+        if (manual) {
+            // Entrada manual (pill del inicio): se queda en la pantalla para
+            // escribir la IP o escanear el QR del PC.
+            showStatus(t('native.enterIp'), '');
+            return;
+        }
 
         if (state.roomId) {
             showStatus(t('mobile.reconnectPrev'), '');
@@ -433,6 +682,7 @@ facingMode: 'environment', // 'user' or 'environment'
         teardownScanSession();
         showScreen('menu');
         setMenuTab('home');
+        syncHomeStatus();
     }
 
     // Cierra socket, WebRTC y cámara SIN borrar la sala guardada: así al
@@ -672,6 +922,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
         state.socket.on('connect', () => {
             if (state.mode !== 'scan') return;
+            syncHomeStatus();
             console.log('🔌 Socket connected');
             if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
             registerDevice();
@@ -709,6 +960,7 @@ facingMode: 'environment', // 'user' or 'environment'
         });
 
         state.socket.on('disconnect', () => {
+            syncHomeStatus();
             updateConnectionUI('disconnected');
             if (!state.reconnecting) {
                 showStatus(t('mobile.serverDisconnected'), 'error');
@@ -1156,6 +1408,7 @@ facingMode: 'environment', // 'user' or 'environment'
         beautyToggle.classList.toggle('active', !!cfg.on);
         beautyToggle.textContent = cfg.on ? t('settings.beautyOn') : t('settings.beautyOff');
         if (quickBeautyBtn) quickBeautyBtn.classList.toggle('active', !!cfg.on);
+        syncHomeStatus();
     }
 
     function emitBeautyToPC() {
@@ -2876,6 +3129,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     document.addEventListener('DOMContentLoaded', () => {
         init();
+        syncHomeStatus();
         requestWakeLock();
     });
 

@@ -27,6 +27,17 @@
                     </div>
                 </header>
 
+                <div class="home-pills">
+                    <button id="home-status-pc" class="status-pill" type="button">
+                        <span class="status-pill-dot"></span>
+                        <span class="status-pill-text" id="home-pc-text" data-i18n="home.pcOffline">PC sin conectar</span>
+                    </button>
+                    <button id="home-status-beauty" class="status-pill" type="button">
+                        <span class="status-pill-icon">✨</span>
+                        <span class="status-pill-text" id="home-beauty-text">Belleza off</span>
+                    </button>
+                </div>
+
                 <div class="section-label">
                     <span data-i18n="menu.modes">Modos</span>
                     <span class="section-line"></span>
@@ -41,7 +52,7 @@
                             </svg>
                         </span>
                         <span class="menu-card-text">
-                            <strong data-i18n="menu.scanTitle">Cámara para escanear</strong>
+                            <strong data-i18n="menu.scanTitle">Usar cámara para PC</strong>
                             <small data-i18n="menu.scanDesc">Conecta tu iPhone al PC y usa la cámara en vivo</small>
                         </span>
                         <span class="menu-card-chevron">
@@ -64,6 +75,52 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
                         </span>
                     </button>
+                </div>
+
+                <div class="section-label section-label-spaced">
+                    <span data-i18n="menu.quick">Accesos rápidos</span>
+                    <span class="section-line"></span>
+                </div>
+
+                <div class="quick-grid">
+                    <button id="quick-qr" class="quick-tile" type="button" data-i18n-aria="quick.qr" aria-label="Escanear QR">
+                        <span class="quick-icon quick-icon-qr">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/>
+                                <rect x="7.5" y="7.5" width="9" height="9" rx="2"/>
+                                <path d="M10.5 10.5h3v3h-3z"/>
+                            </svg>
+                        </span>
+                        <strong data-i18n="quick.qr">Escanear QR</strong>
+                        <small data-i18n="quick.qrDesc">Sincroniza con tu PC</small>
+                    </button>
+
+                    <button id="quick-beauty" class="quick-tile" type="button" data-i18n-aria="quick.beauty" aria-label="Belleza">
+                        <span class="quick-icon quick-icon-beauty">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18.1l-1.8-5.5L4.7 10.8 10.2 9z"/>
+                                <path d="m18.5 16.5.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
+                            </svg>
+                        </span>
+                        <strong data-i18n="quick.beauty">Belleza</strong>
+                        <small data-i18n="quick.beautyDesc">Retoque en vivo</small>
+                    </button>
+
+                    <button id="quick-settings" class="quick-tile" type="button" data-i18n-aria="nav.settings" aria-label="Configuración">
+                        <span class="quick-icon quick-icon-settings">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="3.2"/>
+                                <path d="M19.4 14.5a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9c.22.63.82 1.03 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03z"/>
+                            </svg>
+                        </span>
+                        <strong data-i18n="quick.settings">Ajustes</strong>
+                        <small data-i18n="quick.settingsDesc">Belleza e idioma</small>
+                    </button>
+                </div>
+
+                <div class="home-tip">
+                    <span class="home-tip-icon" aria-hidden="true">💡</span>
+                    <p data-i18n="home.tip">Abre Lensvia en tu PC y escanea el QR para conectar al instante.</p>
                 </div>
 
                 <p class="menu-hint" data-i18n="menu.hint">Elige un modo para empezar</p>
@@ -163,7 +220,16 @@
 
             <div class="input-group">
                 <label for="server-input" data-i18n="native.ipLabel">IP de tu PC</label>
-                <input type="text" id="server-input" placeholder="192.168.3.6" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false">
+                <div class="input-with-action">
+                    <input type="text" id="server-input" placeholder="192.168.3.6" inputmode="decimal" pattern="[0-9.,:]*" autocomplete="off" autocapitalize="off" spellcheck="false">
+                    <button id="btn-scan-qr" class="input-qr-btn" type="button" data-i18n-aria="native.qrScan" aria-label="Escanear QR del PC">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6A2 2 0 0 1 10.4 3.5h3.2a2 2 0 0 1 1.7.9l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
+                            <circle cx="12" cy="12.2" r="3.2"/>
+                        </svg>
+                    </button>
+                </div>
+                <p class="input-hint" data-i18n="native.qrHintShort">Toca la cámara para escanear el QR del PC</p>
             </div>
 
             <button id="connect-btn" class="btn-primary">
@@ -427,12 +493,35 @@
         </div>
     </div>
 
+    <!-- QR scanner (sync with desktop app) -->
+    <div id="qr-overlay" class="qr-overlay hidden" role="dialog" aria-modal="true" aria-label="Escanear QR">
+        <video id="qr-video" class="qr-video" playsinline muted autoplay></video>
+        <div class="qr-shade" aria-hidden="true"></div>
+        <header class="qr-header">
+            <div class="qr-heading">
+                <span class="qr-eyebrow" data-i18n="native.qrSync">Sincronizar</span>
+                <h2 data-i18n="native.qrTitle">Escanear código QR</h2>
+            </div>
+            <button id="qr-close" class="qr-close" type="button" data-i18n-aria="native.qrClose" aria-label="Cerrar">✕</button>
+        </header>
+        <div class="qr-frame" aria-hidden="true">
+            <span class="qr-corner qr-corner-tl"></span>
+            <span class="qr-corner qr-corner-tr"></span>
+            <span class="qr-corner qr-corner-bl"></span>
+            <span class="qr-corner qr-corner-br"></span>
+            <span class="qr-laser"></span>
+        </div>
+        <p id="qr-hint" class="qr-hint" data-i18n="native.qrHint">Apunta al QR de Lensvia en tu PC</p>
+        <canvas id="qr-canvas" class="hidden"></canvas>
+    </div>
+
     <script src="socket.io.js"></script>
     <script src="constants.js"></script>
     <script src="webrtc.js"></script>
     <script src="i18n.js"></script>
     <script type="module" src="vendor/mediapipe/boot.js"></script>
     <script src="beauty.js"></script>
+    <script src="vendor/jsqr.js"></script>
     <script src="app.js"></script>
 </body>
 </html>
