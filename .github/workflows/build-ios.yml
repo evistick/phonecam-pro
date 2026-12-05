@@ -8,7 +8,9 @@ on:
 jobs:
   build-ipa:
     name: Build Lensvia IPA
-    runs-on: macos-14
+    # macos-14 fue retirado por GitHub el 2 de noviembre de 2026.
+    # macos-15 sigue soportado (Xcode 16.4 por defecto).
+    runs-on: macos-15
     permissions:
       contents: write
 
