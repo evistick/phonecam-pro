@@ -71,6 +71,8 @@
 	<string>Lensvia usa la camara para transmitir video en HD a tu PC.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Lensvia usa el microfono para transmitir audio en directo.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Lensvia guarda en tu fototeca las fotos y videos que capturas con la app.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lensvia se conecta a tu PC en la red local para transmitir la camara.</string>
 	<key>NSAppTransportSecurity</key>

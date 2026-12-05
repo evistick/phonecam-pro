@@ -11,8 +11,150 @@
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <!-- Main Menu (native iPhone app) -->
+    <div id="menu-screen" class="screen active">
+        <div class="menu-orb menu-orb-a" aria-hidden="true"></div>
+        <div class="menu-orb menu-orb-b" aria-hidden="true"></div>
+
+        <main class="menu-scroll">
+            <section id="home-view" class="menu-view">
+                <header class="home-header">
+                    <img class="app-icon menu-app-icon" src="icon.png" alt="Lensvia">
+                    <div class="home-heading">
+                        <span class="home-eyebrow">Lensvia</span>
+                        <h1 data-i18n="menu.homeTitle">Inicio</h1>
+                        <p class="subtitle" data-i18n="menu.subtitle">¿Qué quieres hacer?</p>
+                    </div>
+                </header>
+
+                <div class="section-label">
+                    <span data-i18n="menu.modes">Modos</span>
+                    <span class="section-line"></span>
+                </div>
+
+                <div class="menu-cards">
+                    <button id="menu-scan" class="menu-card" type="button">
+                        <span class="menu-card-icon menu-card-icon-scan">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6A2 2 0 0 1 10.4 3.5h3.2a2 2 0 0 1 1.7.9l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
+                                <circle cx="12" cy="12.2" r="3.2"/>
+                            </svg>
+                        </span>
+                        <span class="menu-card-text">
+                            <strong data-i18n="menu.scanTitle">Cámara para escanear</strong>
+                            <small data-i18n="menu.scanDesc">Conecta tu iPhone al PC y usa la cámara en vivo</small>
+                        </span>
+                        <span class="menu-card-chevron">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                        </span>
+                    </button>
+
+                    <button id="menu-capture" class="menu-card" type="button">
+                        <span class="menu-card-icon menu-card-icon-capture">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3.5" y="5" width="17" height="14" rx="3"/>
+                                <path d="M7.5 5v14M16.5 5v14M3.5 9h4M3.5 15h4M16.5 9h4M16.5 15h4"/>
+                            </svg>
+                        </span>
+                        <span class="menu-card-text">
+                            <strong data-i18n="menu.captureTitle">Fotos y videos</strong>
+                            <small data-i18n="menu.captureDesc">Toma fotos y graba videos con los filtros de Lensvia</small>
+                        </span>
+                        <span class="menu-card-chevron">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                        </span>
+                    </button>
+                </div>
+
+                <p class="menu-hint" data-i18n="menu.hint">Elige un modo para empezar</p>
+            </section>
+
+            <section id="settings-view" class="menu-view hidden">
+                <header class="view-header">
+                    <span class="home-eyebrow" data-i18n="settings.eyebrow">Preferencias</span>
+                    <h1 data-i18n="settings.title">Configuración</h1>
+                    <p class="subtitle" data-i18n="settings.subtitle">Ajusta Lensvia a tu gusto</p>
+                </header>
+
+                <div class="settings-list">
+                    <div class="glass-card settings-row">
+                        <span class="settings-row-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18.1l-1.8-5.5L4.7 10.8 10.2 9z"/>
+                                <path d="m18.5 16.5.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
+                            </svg>
+                        </span>
+                        <span class="settings-row-text">
+                            <strong data-i18n="settings.beautyDevice">Belleza (procesada en el iPhone)</strong>
+                            <small data-i18n="settings.beautyDesc">Se aplica a la cámara en vivo, fotos y videos.</small>
+                        </span>
+                        <button id="settings-beauty" class="ios-switch" type="button" role="switch" aria-checked="false" data-i18n-aria="settings.beautyDevice" aria-label="Belleza">
+                            <span></span>
+                        </button>
+                    </div>
+
+                    <div class="glass-card settings-row">
+                        <span class="settings-row-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="8.5"/>
+                                <path d="M3.5 12h17M12 3.5c2.2 2.3 3.3 5.2 3.3 8.5S14.2 18.2 12 20.5c-2.2-2.3-3.3-5.2-3.3-8.5S9.8 5.8 12 3.5z"/>
+                            </svg>
+                        </span>
+                        <span class="settings-row-text">
+                            <strong data-i18n="settings.language">Idioma</strong>
+                            <small data-i18n="settings.languageDesc">Idioma de la interfaz</small>
+                        </span>
+                        <select id="settings-lang" class="settings-select" data-i18n-aria="settings.language" aria-label="Idioma"></select>
+                    </div>
+
+                    <div class="glass-card about-card">
+                        <img class="about-icon" src="icon.png" alt="">
+                        <span class="about-text">
+                            <strong>Lensvia</strong>
+                            <small data-i18n="settings.aboutDesc">Cámara para tu PC y captura con belleza.</small>
+                        </span>
+                        <span class="about-tag">iPhone</span>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <nav id="home-nav" class="home-nav" aria-label="Navegación">
+            <button id="nav-home" class="nav-item active" type="button" aria-current="page" data-i18n-aria="nav.home" aria-label="Inicio">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 10.6 12 4l8 6.6V19a1.9 1.9 0 0 1-1.9 1.9h-3.4V15H9.3v5.9H5.9A1.9 1.9 0 0 1 4 19z"/>
+                </svg>
+                <span data-i18n="nav.home">Inicio</span>
+            </button>
+
+            <button id="nav-camera" class="nav-camera" type="button" data-i18n-aria="nav.camera" aria-label="Cámara">
+                <span class="nav-camera-btn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6A2 2 0 0 1 10.4 3.5h3.2a2 2 0 0 1 1.7.9l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
+                        <circle cx="12" cy="12.2" r="3.2"/>
+                    </svg>
+                </span>
+                <span class="nav-camera-label" data-i18n="nav.camera">Cámara</span>
+            </button>
+
+            <button id="nav-settings" class="nav-item" type="button" data-i18n-aria="nav.settings" aria-label="Configuración">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h9M17 17h3"/>
+                    <circle cx="14" cy="7" r="2"/>
+                    <circle cx="9" cy="12" r="2"/>
+                    <circle cx="15" cy="17" r="2"/>
+                </svg>
+                <span data-i18n="nav.settings">Configuración</span>
+            </button>
+        </nav>
+    </div>
+
     <!-- Connection Screen -->
-    <div id="connect-screen" class="screen active">
+    <div id="connect-screen" class="screen">
+        <button id="connect-back" class="screen-back-btn" type="button" data-i18n-aria="menu.back" aria-label="Menú">
+            <span class="screen-back-chevron">‹</span>
+            <span data-i18n="menu.back">Menú</span>
+        </button>
         <div id="manual-container" class="connect-container">
             <img class="app-icon" src="icon.png" alt="Lensvia">
             <h1>Lensvia</h1>
@@ -205,6 +347,11 @@
                     <input type="range" id="gain-slider" min="0" max="300" step="1" value="100">
                 </div>
 
+                <!-- Back to main menu -->
+                <div class="setting-group">
+                    <button id="btn-menu-from-settings" class="btn-secondary" data-i18n="menu.main">Menú principal</button>
+                </div>
+
                 <!-- Disconnect -->
                 <div class="setting-group">
                     <button id="btn-disconnect" class="btn-danger" data-i18n="settings.disconnect">Desconectar</button>
@@ -216,6 +363,68 @@
     <!-- Black screen mode overlay (Camo-style screen off) -->
     <div id="blackout-overlay" style="display:none;">
         <span id="blackout-tap" data-i18n="blackout.tap">Toque para reactivar</span>
+    </div>
+
+    <!-- Local photo & video capture with Lensvia filters (native app) -->
+    <div id="capture-screen" class="screen">
+        <div id="capture-video-container">
+            <video id="capture-video" autoplay playsinline muted></video>
+            <canvas id="capture-canvas" style="display:none;"></canvas>
+            <div id="capture-flash"></div>
+
+            <div id="capture-topbar">
+                <button id="capture-back" class="capture-back-btn" type="button" data-i18n-aria="menu.back" aria-label="Menú">
+                    <span class="capture-back-chevron">‹</span>
+                    <span data-i18n="menu.back">Menú</span>
+                </button>
+                <div class="capture-top-right">
+                    <button id="capture-beauty" class="capture-beauty-btn" type="button" aria-pressed="false" data-i18n-aria="capture.beautyToggle" aria-label="Belleza">
+                        <span class="capture-beauty-icon">✨</span>
+                        <span data-i18n="ctrl.beauty">Belleza</span>
+                    </button>
+                    <div id="capture-rec-badge" class="capture-rec-badge hidden">
+                        <span class="capture-rec-dot"></span>
+                        <span id="capture-rec-time">00:00</span>
+                    </div>
+                </div>
+            </div>
+
+            <div id="capture-toast" class="capture-toast"></div>
+
+            <div id="capture-controls">
+                <div id="capture-filters" class="capture-filters"></div>
+
+                <div class="capture-mode-switch" role="tablist">
+                    <button id="capture-mode-photo" class="capture-mode-btn active" type="button" data-i18n="capture.photo">Foto</button>
+                    <button id="capture-mode-video" class="capture-mode-btn" type="button" data-i18n="capture.video">Video</button>
+                </div>
+
+                <div class="capture-bottom">
+                    <button id="capture-gallery" class="capture-thumb hidden" type="button" data-i18n-aria="capture.previewTitle" aria-label="Vista previa"></button>
+                    <button id="capture-shutter" class="capture-shutter" type="button" data-i18n-aria="capture.shutterPhoto" aria-label="Tomar foto">
+                        <span class="capture-shutter-inner"></span>
+                    </button>
+                    <button id="capture-flip" class="capture-icon-btn" type="button" data-i18n-aria="capture.flip" data-i18n-title="capture.flip" title="Cambiar cámara">🔄</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Captured photo/video preview -->
+    <div id="capture-preview" class="capture-preview hidden">
+        <div class="capture-preview-header">
+            <span data-i18n="capture.previewTitle">Vista previa</span>
+            <button id="capture-preview-close" class="capture-preview-close" type="button" data-i18n-aria="capture.close" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="capture-preview-media">
+            <img id="capture-preview-img" class="hidden" alt="">
+            <video id="capture-preview-video" class="hidden" playsinline controls></video>
+        </div>
+        <p id="capture-share-hint" class="capture-share-hint" data-i18n="capture.shareHint">Elige “Guardar imagen” o “Guardar video” para añadirlo a Fotos.</p>
+        <div class="capture-preview-actions">
+            <button id="capture-discard" class="capture-action-secondary" type="button" data-i18n="capture.discard">Descartar</button>
+            <button id="capture-save" class="capture-action-primary" type="button" data-i18n="capture.share">Guardar / Compartir</button>
+        </div>
     </div>
 
     <script src="socket.io.js"></script>

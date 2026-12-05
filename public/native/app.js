@@ -46,13 +46,48 @@ facingMode: 'environment', // 'user' or 'environment'
         connectTimer: null,
         lastConnState: 'disconnected',
         autoJoinTimer: null,
-        beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true }
+        beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true },
+
+        // Main menu / screens: 'menu' | 'scan' | 'capture'
+        mode: 'menu',
+        screen: 'menu',
+
+        // Local photo & video capture (native app only)
+        captureStream: null,
+        captureRawStream: null,
+        captureBeautyOn: false,
+        captureBeautyBusy: false,
+        captureBeautyUnavailable: false,
+        captureBeautyChain: Promise.resolve(),
+        captureFacing: 'environment',
+        captureFilter: 'none',
+        captureMode: 'photo',
+        captureRecording: false,
+        captureRecorder: null,
+        captureChunks: [],
+        captureGL: null,
+        capture2D: null,
+        captureDrawRAF: 0,
+        captureStartToken: 0,
+        captureRecordToken: 0,
+        captureRecordingLock: null,
+        captureRecordTimer: null,
+        captureRecordStartedAt: 0,
+        captureLastFile: null,
+        captureLastURL: null,
+        captureLastKind: null,
+        captureToastTimer: null
     };
 
     // ─── DOM Elements ───────────────────────────────────────
     const $ = (sel) => document.querySelector(sel);
+    const menuScreen = $('#menu-screen');
     const connectScreen = $('#connect-screen');
     const cameraScreen = $('#camera-screen');
+    const captureScreen = $('#capture-screen');
+    const captureVideoContainer = $('#capture-video-container');
+    const captureVideo = $('#capture-video');
+    const captureCanvas = $('#capture-canvas');
     const connectBtn = $('#connect-btn');
     const connectStatus = $('#connect-status');
     const localVideo = $('#local-video');
@@ -85,23 +120,29 @@ facingMode: 'environment', // 'user' or 'environment'
             syncBeautyUI();
             syncFullscreenUI();
             syncBlackoutUI();
+            updateCaptureUI();
         });
     }
 
     function buildLangSelect() {
-        const sel = $('#lang-select');
         const i18n = window.LensviaI18n;
-        if (!sel || !i18n) return;
-        sel.innerHTML = '';
-        i18n.LANGUAGES.forEach((lang) => {
-            const opt = document.createElement('option');
-            opt.value = lang.code;
-            opt.textContent = lang.label;
-            sel.appendChild(opt);
+        if (!i18n) return;
+        const selects = [$('#lang-select'), $('#settings-lang')].filter(Boolean);
+        if (!selects.length) return;
+        selects.forEach((sel) => {
+            sel.innerHTML = '';
+            i18n.LANGUAGES.forEach((lang) => {
+                const opt = document.createElement('option');
+                opt.value = lang.code;
+                opt.textContent = lang.label;
+                sel.appendChild(opt);
+            });
+            sel.value = i18n.getLang();
+            sel.addEventListener('change', () => i18n.setLang(sel.value, { manual: true }));
         });
-        sel.value = i18n.getLang();
-        sel.addEventListener('change', () => i18n.setLang(sel.value, { manual: true }));
-        document.addEventListener('lensvia:langchange', () => { sel.value = i18n.getLang(); });
+        document.addEventListener('lensvia:langchange', () => {
+            selects.forEach((sel) => { sel.value = i18n.getLang(); });
+        });
     }
 
     // ─── Initialize ─────────────────────────────────────────
@@ -141,26 +182,31 @@ facingMode: 'environment', // 'user' or 'environment'
         if (roomFromUrl) {
             if (keyFromUrl) state.roomKey = keyFromUrl;
             state.roomId = roomFromUrl.toUpperCase();
-            connect();
         } else {
-            // Sesión anterior: si ya se conectó a una sala desde este móvil,
-            // se reentra solo (el servidor avisa si ya no existe).
+            // Sesión anterior: se recuerda para cuando el usuario entre a
+            // "Cámara para escanear". Al abrir la app ya NO se conecta sola:
+            // primero se muestra el menú principal.
             const prev = savedRoom();
             if (prev && prev.room) {
                 state.roomId = prev.room;
                 if (prev.key) state.roomKey = prev.key;
-                showStatus(t('mobile.reconnectPrev'), '');
-                connect();
-            } else if (savedServer) {
-                // App nativa: sin QR. Se conecta y el servidor manda la sala
-                // activa con 'auto-join' para entrar sola.
-                showStatus(t('native.connectingPc'), '');
-                connect();
-            } else {
-                // Primer uso: hay que decirle la IP del PC una vez.
-                showStatus(t('native.enterIp'), '');
             }
         }
+
+        // Main menu
+        $('#menu-scan').addEventListener('click', enterScanMode);
+        $('#menu-capture').addEventListener('click', enterCaptureMode);
+        $('#connect-back').addEventListener('click', leaveScanMode);
+        $('#btn-menu-from-settings').addEventListener('click', leaveScanMode);
+
+        // Bottom navigation (glass) + settings tab
+        $('#nav-home').addEventListener('click', () => setMenuTab('home'));
+        $('#nav-settings').addEventListener('click', () => setMenuTab('settings'));
+        $('#nav-camera').addEventListener('click', () => {
+            setMenuTab('home');
+            enterCaptureMode();
+        });
+        $('#settings-beauty').addEventListener('click', toggleMenuBeauty);
 
         // Event listeners
         connectBtn.addEventListener('click', () => connect());
@@ -169,6 +215,9 @@ facingMode: 'environment', // 'user' or 'environment'
                 if (e.key === 'Enter') connect();
             });
         }
+
+        // Local photo & video capture controls
+        initCaptureControls();
 
         // Camera controls
         $('#btn-switch-camera').addEventListener('click', switchCamera);
@@ -285,8 +334,146 @@ facingMode: 'environment', // 'user' or 'environment'
             applyMicGain(val / 100);
         });
 
+        buildCaptureFilters();
+        updateCaptureUI();
+        showScreen('menu');
+        setMenuTab('home');
+        syncSettingsView();
+
         monitorBattery();
         document.addEventListener('dblclick', (e) => e.preventDefault());
+    }
+
+    // ─── Pantallas y navegación ─────────────────────────────
+
+    // Cuatro pantallas reales: menú, conexión, cámara en vivo y captura.
+    // state.mode solo distingue los tres modos de uso.
+    function showScreen(name) {
+        const screens = {
+            menu: menuScreen,
+            connect: connectScreen,
+            camera: cameraScreen,
+            capture: captureScreen
+        };
+        Object.keys(screens).forEach((key) => {
+            if (screens[key]) screens[key].classList.toggle('active', key === name);
+        });
+        state.screen = name;
+        state.mode = (name === 'connect' || name === 'camera') ? 'scan' : name;
+        document.body.classList.remove('ui-hidden');
+    }
+
+    // Pestañas del inicio: Inicio y Configuración comparten pantalla; el botón
+    // central de cámara entra directo a Fotos y videos.
+    function setMenuTab(tab) {
+        const settings = tab === 'settings';
+        const homeView = $('#home-view');
+        const settingsView = $('#settings-view');
+        if (!homeView || !settingsView) return;
+
+        homeView.classList.toggle('hidden', settings);
+        settingsView.classList.toggle('hidden', !settings);
+
+        const homeBtn = $('#nav-home');
+        const settingsBtn = $('#nav-settings');
+        if (homeBtn) {
+            homeBtn.classList.toggle('active', !settings);
+            if (settings) homeBtn.removeAttribute('aria-current');
+            else homeBtn.setAttribute('aria-current', 'page');
+        }
+        if (settingsBtn) {
+            settingsBtn.classList.toggle('active', settings);
+            if (settings) settingsBtn.setAttribute('aria-current', 'page');
+            else settingsBtn.removeAttribute('aria-current');
+        }
+
+        const scroller = $('.menu-scroll');
+        if (scroller) scroller.scrollTop = 0;
+        if (settings) syncSettingsView();
+    }
+
+    function syncSettingsView() {
+        const sw = $('#settings-beauty');
+        if (sw) sw.setAttribute('aria-checked', state.beautyConfig.on ? 'true' : 'false');
+        const sel = $('#settings-lang');
+        if (sel && window.LensviaI18n) sel.value = window.LensviaI18n.getLang();
+    }
+
+    function toggleMenuBeauty() {
+        applyBeautyConfig({ on: !state.beautyConfig.on });
+        syncBeautyUI();
+        updateCaptureBeautyUI();
+        syncSettingsView();
+        emitBeautyToPC();
+    }
+
+    function enterScanMode() {
+        if (state.mode === 'capture') {
+            showScreen('menu');
+            stopCaptureSession();
+        }
+        showScreen('connect');
+
+        if (state.roomId) {
+            showStatus(t('mobile.reconnectPrev'), '');
+        } else {
+            const manualIp = document.getElementById('server-input')?.value.trim();
+            const server = manualIp || state.serverUrl || localStorage.getItem('lensvia-server');
+            if (server) {
+                showStatus(t('native.connectingPc'), '');
+            } else {
+                showStatus(t('native.enterIp'), '');
+                return;
+            }
+        }
+        connect();
+    }
+
+    function leaveScanMode() {
+        teardownScanSession();
+        showScreen('menu');
+        setMenuTab('home');
+    }
+
+    // Cierra socket, WebRTC y cámara SIN borrar la sala guardada: así al
+    // volver a "Cámara para escanear" desde el menú se reconecta solo.
+    function teardownScanSession() {
+        if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
+        if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
+
+        for (const id of Object.keys(state.rtcs)) {
+            try { state.rtcs[id].close(); } catch (e) { /* noop */ }
+            delete state.rtcs[id];
+        }
+        state.knownPeers.clear();
+
+        if (state.socket) {
+            try { state.socket.disconnect(); } catch (e) { /* noop */ }
+            state.socket = null;
+        }
+
+        if (state.beautyOn) {
+            try { LensviaBeauty.stop(); } catch (e) { /* noop */ }
+            state.beautyOn = false;
+        }
+        if (state.rawVideoTrack) {
+            try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ }
+            state.rawVideoTrack = null;
+        }
+        if (state.stream) {
+            state.stream.getTracks().forEach((track) => { try { track.stop(); } catch (e) { /* noop */ } });
+            state.stream = null;
+        }
+        if (state.audioContext) {
+            try { state.audioContext.close(); } catch (e) { /* noop */ }
+            state.audioContext = null;
+            state.gainNode = null;
+        }
+        localVideo.srcObject = null;
+        state.reconnecting = false;
+        state.settingsVisible = false;
+        settingsPanel.classList.add('hidden');
+        $('#settings-scrim').classList.add('hidden');
     }
 
     // ─── Cámara ─────────────────────────────────────────────
@@ -298,8 +485,7 @@ facingMode: 'environment', // 'user' or 'environment'
             try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
             state.stream = null;
         }
-        cameraScreen.classList.remove('active');
-        connectScreen.classList.add('active');
+        showScreen('connect');
     }
 
     // ─── Device identity (para "buscar dispositivos en la red") ─
@@ -378,6 +564,7 @@ facingMode: 'environment', // 'user' or 'environment'
     // Entra a la sala actual y, si todo va bien, enciende la cámara.
     function joinRoom() {
         state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (response) => {
+            if (state.mode !== 'scan') return;
             if (response.error) {
                 const sinClave = response.code === 'NEED_KEY';
                 const oferta = state.lastAutoJoin;
@@ -484,6 +671,7 @@ facingMode: 'environment', // 'user' or 'environment'
         }, 12000);
 
         state.socket.on('connect', () => {
+            if (state.mode !== 'scan') return;
             console.log('🔌 Socket connected');
             if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
             registerDevice();
@@ -503,6 +691,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
         // El servidor manda la sala activa cuando la app se abre sin QR.
         state.socket.on('auto-join', (data) => {
+            if (state.mode !== 'scan') return;
             if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
             if (!data || !data.roomId) return;
             state.lastAutoJoin = { roomId: String(data.roomId).toUpperCase(), key: data.key || null };
@@ -541,6 +730,7 @@ facingMode: 'environment', // 'user' or 'environment'
         });
 
         state.socket.on('reconnect', () => {
+            if (state.mode !== 'scan') return;
             state.reconnecting = false;
             // Limpiar los peers WebRTC de la sesión anterior (quedaron "muertos" al
             // desconectarse el socket). Recreated en initWebRTC de forma limpia.
@@ -549,6 +739,7 @@ facingMode: 'environment', // 'user' or 'environment'
                 delete state.rtcs[id];
             }
             state.socket.emit('join-room', { room: state.roomId, role: 'mobile', key: state.roomKey }, (res) => {
+                if (state.mode !== 'scan') return;
                 if (res && res.error) {
                     // La sala ya no existe (servidor reiniciado): volver a la espera
                     try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) {}
@@ -566,7 +757,7 @@ facingMode: 'environment', // 'user' or 'environment'
         });
 
         state.socket.on('select-device', (data) => {
-            if (!state.stream) startCamera();
+            if (state.mode === 'scan' && !state.stream) startCamera();
         });
 
         state.socket.on('peer-joined', (data) => {
@@ -667,11 +858,12 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     async function startCamera() {
-    // Activar la pantalla de cámara de inmediato.
-    connectScreen.classList.remove('active');
-    cameraScreen.classList.add('active');
+        if (state.mode !== 'scan') return;
 
-    try {
+        // Activar la pantalla de cámara de inmediato.
+        showScreen('camera');
+
+        try {
             const res = LENSVIA.RESOLUTIONS[state.currentResolution];
             state.stream = await openCameraWhenAllowed({
                 facingMode: state.facingMode,
@@ -679,6 +871,11 @@ facingMode: 'environment', // 'user' or 'environment'
                 height: { ideal: res.height },
                 frameRate: { ideal: state.currentFPS }
             });
+            if (state.mode !== 'scan') {
+                state.stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* noop */ } });
+                state.stream = null;
+                return;
+            }
             localVideo.srcObject = state.stream;
             try { await localVideo.play(); } catch (e) { /* noop */ }
 
@@ -716,8 +913,7 @@ facingMode: 'environment', // 'user' or 'environment'
                 ? t('native.permissionDenied')
                 : t('native.cameraError', { msg: err.message }), 'error');
             connectBtn.disabled = false;
-            cameraScreen.classList.remove('active');
-            connectScreen.classList.add('active');
+            showScreen('connect');
         }
     }
 
@@ -1426,6 +1622,1090 @@ facingMode: 'environment', // 'user' or 'environment'
         });
     }
 
+    // ═══════════════════════════════════════════════════════
+    // Fotos y videos con filtros (solo app nativa)
+    // ═══════════════════════════════════════════════════════
+    // La cámara se muestra con CSS para el usuario, pero la captura se
+    // renderiza en un canvas WebGL para que el filtro quede "quemado" en la
+    // foto y en el video (Safari no soporta ctx.filter).
+
+    const CAPTURE_FILTERS = [
+        { id: 'none', i18n: 'filters.none' },
+        { id: 'grayscale', i18n: 'filters.bwShort' },
+        { id: 'sepia', i18n: 'filters.sepia' },
+        { id: 'vintage', i18n: 'filters.vintage' },
+        { id: 'contrast', i18n: 'filters.contrastShort' },
+        { id: 'invert', i18n: 'filters.invert' },
+        { id: 'warm', i18n: 'filters.warm' },
+        { id: 'cool', i18n: 'filters.cool' },
+        { id: 'saturate', i18n: 'filters.saturate' }
+    ];
+
+    const CAPTURE_FILTER_INDEX = {
+        none: 0,
+        grayscale: 1,
+        sepia: 2,
+        vintage: 3,
+        contrast: 4,
+        invert: 5,
+        warm: 6,
+        cool: 7,
+        saturate: 8
+    };
+
+    function initCaptureControls() {
+        const back = $('#capture-back');
+        if (back) back.addEventListener('click', leaveCaptureMode);
+        const flip = $('#capture-flip');
+        if (flip) flip.addEventListener('click', switchCaptureCamera);
+        const beauty = $('#capture-beauty');
+        if (beauty) beauty.addEventListener('click', toggleCaptureBeauty);
+        const shutter = $('#capture-shutter');
+        if (shutter) shutter.addEventListener('click', onCaptureShutter);
+        const photoMode = $('#capture-mode-photo');
+        if (photoMode) photoMode.addEventListener('click', () => setCaptureMode('photo'));
+        const videoMode = $('#capture-mode-video');
+        if (videoMode) videoMode.addEventListener('click', () => setCaptureMode('video'));
+        const gallery = $('#capture-gallery');
+        if (gallery) gallery.addEventListener('click', reopenCapturePreview);
+        const previewClose = $('#capture-preview-close');
+        if (previewClose) previewClose.addEventListener('click', closeCapturePreview);
+        const discard = $('#capture-discard');
+        if (discard) discard.addEventListener('click', discardCapture);
+        const save = $('#capture-save');
+        if (save) save.addEventListener('click', shareCaptureFile);
+    }
+
+    function buildCaptureFilters() {
+        const host = $('#capture-filters');
+        if (!host) return;
+        host.innerHTML = '';
+        CAPTURE_FILTERS.forEach((f) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'filter-chip' + (state.captureFilter === f.id ? ' active' : '');
+            btn.dataset.filter = f.id;
+            btn.setAttribute('data-i18n', f.i18n);
+            btn.textContent = t(f.i18n);
+            btn.addEventListener('click', () => setCaptureFilter(f.id));
+            host.appendChild(btn);
+        });
+    }
+
+    function setCaptureFilter(name) {
+        state.captureFilter = CAPTURE_FILTER_INDEX[name] === undefined ? 'none' : name;
+        const def = LENSVIA.FILTERS[state.captureFilter] || LENSVIA.FILTERS.none;
+        if (captureVideo) captureVideo.style.filter = def.css === 'none' ? '' : def.css;
+        document.querySelectorAll('#capture-filters .filter-chip').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.filter === state.captureFilter);
+        });
+    }
+
+    function setCaptureMode(mode) {
+        if (state.captureRecording) return;
+        state.captureMode = mode === 'video' ? 'video' : 'photo';
+        updateCaptureUI();
+    }
+
+    function updateCaptureUI() {
+        const isVideo = state.captureMode === 'video';
+        const shutter = $('#capture-shutter');
+        if (shutter) {
+            shutter.classList.toggle('recording', state.captureRecording);
+            const ariaKey = state.captureRecording
+                ? 'capture.shutterStop'
+                : (isVideo ? 'capture.shutterVideo' : 'capture.shutterPhoto');
+            shutter.setAttribute('data-i18n-aria', ariaKey);
+            shutter.setAttribute('aria-label', t(ariaKey));
+        }
+        const badge = $('#capture-rec-badge');
+        if (badge) badge.classList.toggle('hidden', !state.captureRecording);
+        const photoBtn = $('#capture-mode-photo');
+        const videoBtn = $('#capture-mode-video');
+        if (photoBtn) photoBtn.classList.toggle('active', !isVideo);
+        if (videoBtn) videoBtn.classList.toggle('active', isVideo);
+        if (captureVideo) captureVideo.classList.toggle('mirrored', state.captureFacing === 'user');
+        updateCaptureBeautyUI();
+    }
+
+    function updateCaptureBeautyUI() {
+        const btn = $('#capture-beauty');
+        if (!btn) return;
+        const on = !!state.beautyConfig.on;
+        btn.classList.toggle('active', on);
+        btn.classList.toggle('busy', !!state.captureBeautyBusy);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+
+    async function enterCaptureMode() {
+        if (state.mode === 'scan') teardownScanSession();
+        showScreen('capture');
+        setCaptureFilter(state.captureFilter || 'none');
+        updateCaptureUI();
+        await startCaptureCamera();
+    }
+
+    function leaveCaptureMode() {
+        // Cambiar de pantalla primero: así onstop de una grabación en curso
+        // sabe que ya no debe abrir la vista previa.
+        showScreen('menu');
+        setMenuTab('home');
+        stopCaptureSession();
+    }
+
+    function stopCaptureStream() {
+        // Cortar primero el pipeline de belleza: deja de leer la cámara y
+        // libera su canvas/track antes de apagar los tracks reales.
+        stopCaptureBeautyPipeline();
+        if (state.captureRawStream) {
+            state.captureRawStream.getTracks().forEach((track) => {
+                try { track.stop(); } catch (e) { /* noop */ }
+            });
+            state.captureRawStream = null;
+        }
+        if (state.captureStream) {
+            state.captureStream.getTracks().forEach((track) => {
+                try { track.stop(); } catch (e) { /* noop */ }
+            });
+            state.captureStream = null;
+        }
+        if (captureVideo) captureVideo.srcObject = null;
+    }
+
+    // ─── Belleza en captura (fotos y videos) ────────────────
+    // Reutiliza el mismo motor que el modo en vivo. En vez de mostrar la
+    // cámara cruda, el <video> reproduce la salida procesada del motor; así
+    // el suavizado/luminosidad queda "quemado" en la foto y en el video.
+
+    function useRawCaptureStream() {
+        if (!state.captureRawStream || state.mode !== 'capture') return;
+        state.captureBeautyOn = false;
+        state.captureStream = state.captureRawStream;
+        if (captureVideo) {
+            captureVideo.srcObject = state.captureStream;
+            captureVideo.classList.toggle('mirrored', state.captureFacing === 'user');
+            const p = captureVideo.play && captureVideo.play();
+            if (p && p.catch) p.catch(() => {});
+        }
+    }
+
+    function stopCaptureBeautyPipeline() {
+        if (state.captureBeautyOn || state.captureBeautyBusy) {
+            try { LensviaBeauty.stop(); } catch (e) { /* noop */ }
+        }
+        state.captureBeautyOn = false;
+        state.captureBeautyUnavailable = false;
+    }
+
+    // Cola secuencial: el detector MediaPipe tarda en cargar y no conviene
+    // solapar un start con un stop (el motor de belleza es único).
+    function queueCaptureBeautySync() {
+        const serial = state.captureStartToken;
+        state.captureBeautyBusy = true;
+        updateCaptureBeautyUI();
+        const run = () => {
+            state.captureBeautyBusy = true;
+            updateCaptureBeautyUI();
+            return syncCaptureBeauty(serial)
+                .catch((e) => { console.warn('Capture beauty error:', e); })
+                .finally(() => {
+                    state.captureBeautyBusy = false;
+                    updateCaptureBeautyUI();
+                });
+        };
+        state.captureBeautyChain = state.captureBeautyChain.then(run, run);
+        return state.captureBeautyChain;
+    }
+
+    async function syncCaptureBeauty(serial) {
+        if (serial !== state.captureStartToken || state.mode !== 'capture' || !state.captureRawStream) {
+            stopCaptureBeautyPipeline();
+            return;
+        }
+        if (!state.beautyConfig.on) {
+            stopCaptureBeautyPipeline();
+            useRawCaptureStream();
+            return;
+        }
+        await attachCaptureBeauty(serial);
+    }
+
+    async function attachCaptureBeauty(serial) {
+        if (state.captureBeautyOn) {
+            try { LensviaBeauty.configure(state.beautyConfig); } catch (e) { /* noop */ }
+            return;
+        }
+        const raw = state.captureRawStream;
+        if (!raw) return;
+
+        state.captureBeautyUnavailable = false;
+        try { LensviaBeauty.stop(); } catch (e) { /* noop */ }
+
+        const cfg = state.beautyConfig;
+        let track = null;
+        showCaptureToast(t('capture.beautyStarting'), '');
+        try {
+            track = await LensviaBeauty.start({
+                rawStream: raw,
+                fps: 30,
+                vendorBase: 'vendor/mediapipe/',
+                smooth: cfg.smooth,
+                glow: cfg.glow,
+                sharp: cfg.sharp,
+                faceMode: cfg.faceMode
+            });
+        } catch (e) {
+            console.warn('Capture beauty start failed:', e);
+            track = null;
+        }
+
+        const stale = serial !== state.captureStartToken
+            || state.mode !== 'capture'
+            || state.captureRawStream !== raw;
+
+        if (stale) {
+            stopCaptureBeautyPipeline();
+            return;
+        }
+
+        if (state.captureBeautyUnavailable || !track) {
+            state.beautyConfig.on = false;
+            stopCaptureBeautyPipeline();
+            useRawCaptureStream();
+            syncBeautyUI();
+            updateCaptureBeautyUI();
+            showCaptureToast(t('beauty.error'), 'error');
+            return;
+        }
+
+        if (!state.beautyConfig.on) {
+            // El usuario apagó la belleza mientras cargaba el detector.
+            stopCaptureBeautyPipeline();
+            useRawCaptureStream();
+            return;
+        }
+
+        state.captureBeautyOn = true;
+        state.captureStream = new MediaStream([track, ...raw.getAudioTracks()]);
+        if (captureVideo) {
+            captureVideo.srcObject = state.captureStream;
+            captureVideo.classList.toggle('mirrored', state.captureFacing === 'user');
+            try { await captureVideo.play(); } catch (e) { /* noop */ }
+        }
+        updateCaptureBeautyUI();
+        if (state.mode === 'capture') showCaptureToast(t('capture.beautyOn'), 'success');
+    }
+
+    function toggleCaptureBeauty() {
+        state.beautyConfig.on = !state.beautyConfig.on;
+        syncBeautyUI();
+        updateCaptureBeautyUI();
+        if (!state.beautyConfig.on) showCaptureToast(t('capture.beautyOff'), '');
+        queueCaptureBeautySync();
+    }
+
+    function stopCaptureSession() {
+        state.captureStartToken++;
+        state.captureRecordToken++;
+        if (state.captureRecorder && state.captureRecorder.state !== 'inactive') {
+            try { state.captureRecorder.stop(); } catch (e) { /* noop */ }
+        }
+        state.captureRecorder = null;
+        state.captureChunks = [];
+        state.captureRecording = false;
+        state.captureRecordingLock = null;
+        if (state.captureRecordTimer) {
+            clearInterval(state.captureRecordTimer);
+            state.captureRecordTimer = null;
+        }
+        if (state.captureDrawRAF) {
+            cancelAnimationFrame(state.captureDrawRAF);
+            state.captureDrawRAF = 0;
+        }
+        stopCaptureStream();
+        if (captureVideo) captureVideo.style.filter = '';
+        closeCapturePreview();
+        releaseCapturePreviewURL();
+        state.captureLastFile = null;
+        state.captureLastKind = null;
+        clearCaptureThumb();
+        hideCaptureToast();
+        destroyCaptureGL();
+        updateCaptureUI();
+    }
+
+    async function startCaptureCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            showCaptureToast(t('capture.noCamera'), 'error');
+            return;
+        }
+
+        const token = ++state.captureStartToken;
+        stopCaptureStream();
+        showCaptureToast(t('capture.starting'), '');
+
+        let stream = null;
+        const baseVideo = {
+            facingMode: state.captureFacing,
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            frameRate: { ideal: 30, max: 60 }
+        };
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: baseVideo,
+                audio: {
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false
+                }
+            });
+        } catch (e) {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: state.captureFacing,
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        frameRate: { ideal: 30 }
+                    }
+                });
+            } catch (e2) {
+                console.error('Capture camera error:', e2);
+                if (token === state.captureStartToken && state.mode === 'capture') {
+                    showCaptureToast(t('capture.noCamera'), 'error');
+                }
+                return;
+            }
+        }
+
+        if (token !== state.captureStartToken || state.mode !== 'capture') {
+            stream.getTracks().forEach((track) => { try { track.stop(); } catch (e) { /* noop */ } });
+            return;
+        }
+
+        state.captureRawStream = stream;
+        useRawCaptureStream();
+
+        initCaptureRenderer();
+        startCaptureRenderLoop();
+        updateCaptureUI();
+
+        // Si la belleza estaba activada, se aplica también aquí (fotos y video).
+        if (state.beautyConfig.on) {
+            await queueCaptureBeautySync();
+        }
+
+        setTimeout(() => {
+            if (state.mode === 'capture' && !state.captureRecording && !state.captureBeautyBusy) {
+                hideCaptureToast();
+            }
+        }, 900);
+    }
+
+    async function switchCaptureCamera() {
+        if (state.captureRecording) {
+            showCaptureToast(t('capture.stopFirst'), '');
+            return;
+        }
+        state.captureFacing = state.captureFacing === 'environment' ? 'user' : 'environment';
+        await startCaptureCamera();
+    }
+
+    function onCaptureShutter() {
+        if (state.captureMode === 'photo') {
+            capturePhoto();
+        } else if (state.captureRecording) {
+            stopCaptureRecording();
+        } else {
+            startCaptureRecording();
+        }
+    }
+
+    function captureStamp() {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    }
+
+    // Área visible del preview (object-fit: cover) para que la foto salga
+    // exactamente como la está viendo el usuario.
+    function captureCrop() {
+        if (!captureVideo || !captureVideo.videoWidth || !captureVideo.videoHeight) return null;
+        const vw = captureVideo.videoWidth;
+        const vh = captureVideo.videoHeight;
+        const rect = captureVideoContainer && captureVideoContainer.getBoundingClientRect
+            ? captureVideoContainer.getBoundingClientRect()
+            : { width: window.innerWidth, height: window.innerHeight };
+        const cw = rect.width || window.innerWidth || 1;
+        const ch = rect.height || window.innerHeight || 1;
+        const containerAspect = cw / ch;
+        const videoAspect = vw / vh;
+
+        let sx = 0;
+        let sy = 0;
+        let sw = vw;
+        let sh = vh;
+        if (videoAspect > containerAspect) {
+            sw = vh * containerAspect;
+            sx = (vw - sw) / 2;
+        } else {
+            sh = vw / containerAspect;
+            sy = (vh - sh) / 2;
+        }
+
+        const maxSide = state.capture2D ? 1280 : 1920;
+        let outW;
+        let outH;
+        if (containerAspect >= 1) {
+            outW = Math.min(maxSide, sw);
+            outH = outW / containerAspect;
+        } else {
+            outH = Math.min(maxSide, sh);
+            outW = outH * containerAspect;
+        }
+        outW = Math.max(2, Math.round(outW / 2) * 2);
+        outH = Math.max(2, Math.round(outH / 2) * 2);
+
+        return {
+            sx, sy, sw, sh,
+            outW, outH,
+            // Rect en coordenadas de textura (origen abajo, UNPACK_FLIP_Y).
+            rectX: sx / vw,
+            rectY: 1 - (sy + sh) / vh,
+            rectW: sw / vw,
+            rectH: sh / vh
+        };
+    }
+
+    function compileCaptureShader(gl, type, source) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            const info = gl.getShaderInfoLog(shader);
+            gl.deleteShader(shader);
+            throw new Error('Shader: ' + info);
+        }
+        return shader;
+    }
+
+    function initCaptureRenderer() {
+        destroyCaptureGL();
+        state.capture2D = null;
+
+        let gl = null;
+        try {
+            gl = captureCanvas.getContext('webgl', {
+                alpha: false,
+                antialias: false,
+                preserveDrawingBuffer: true,
+                powerPreference: 'high-performance'
+            });
+        } catch (e) {
+            gl = null;
+        }
+
+        if (!gl) {
+            try { state.capture2D = captureCanvas.getContext('2d', { alpha: false }); } catch (e) { state.capture2D = null; }
+            return;
+        }
+
+        const vertexSource = [
+            'attribute vec2 aPos;',
+            'varying vec2 vUv;',
+            'void main() {',
+            '  vUv = (aPos + 1.0) * 0.5;',
+            '  gl_Position = vec4(aPos, 0.0, 1.0);',
+            '}'
+        ].join('\n');
+
+        const fragmentSource = [
+            'precision highp float;',
+            'varying vec2 vUv;',
+            'uniform sampler2D uTex;',
+            'uniform vec4 uRect;',
+            'uniform float uMirror;',
+            'uniform int uFilter;',
+            'vec3 sepiaColor(vec3 c) {',
+            '  return vec3(',
+            '    dot(c, vec3(0.393, 0.769, 0.189)),',
+            '    dot(c, vec3(0.349, 0.686, 0.168)),',
+            '    dot(c, vec3(0.272, 0.534, 0.131))',
+            '  );',
+            '}',
+            'vec3 saturateColor(vec3 c, float s) {',
+            '  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));',
+            '  return mix(vec3(l), c, s);',
+            '}',
+            'vec3 contrastColor(vec3 c, float v) {',
+            '  return (c - 0.5) * v + 0.5;',
+            '}',
+            'vec3 hueRotate(vec3 c, float a) {',
+            '  float cs = cos(a);',
+            '  float sn = sin(a);',
+            '  vec3 k = vec3(0.57735);',
+            '  return c * cs + cross(k, c) * sn + k * dot(k, c) * (1.0 - cs);',
+            '}',
+            'void main() {',
+            '  vec2 uv = vUv;',
+            '  if (uMirror > 0.5) uv.x = 1.0 - uv.x;',
+            '  uv = uRect.xy + uv * uRect.zw;',
+            '  vec4 tex = texture2D(uTex, uv);',
+            '  vec3 c = tex.rgb;',
+            '  if (uFilter == 1) {',
+            '    c = vec3(dot(c, vec3(0.2126, 0.7152, 0.0722)));',
+            '  } else if (uFilter == 2) {',
+            '    c = sepiaColor(c);',
+            '  } else if (uFilter == 3) {',
+            '    c = mix(c, sepiaColor(c), 0.5);',
+            '    c = contrastColor(c, 1.2) * 0.9;',
+            '  } else if (uFilter == 4) {',
+            '    c = contrastColor(c, 1.8) * 1.1;',
+            '  } else if (uFilter == 5) {',
+            '    c = 1.0 - c;',
+            '  } else if (uFilter == 6) {',
+            '    c = mix(c, sepiaColor(c), 0.3);',
+            '    c = saturateColor(c, 1.4) * 1.05;',
+            '  } else if (uFilter == 7) {',
+            '    c = saturateColor(c, 0.8);',
+            '    c = hueRotate(c, 3.14159265) * 1.05;',
+            '  } else if (uFilter == 8) {',
+            '    c = saturateColor(c, 2.5);',
+            '  }',
+            '  gl_FragColor = vec4(clamp(c, 0.0, 1.0), tex.a);',
+            '}'
+        ].join('\n');
+
+        try {
+            const program = gl.createProgram();
+            gl.attachShader(program, compileCaptureShader(gl, gl.VERTEX_SHADER, vertexSource));
+            gl.attachShader(program, compileCaptureShader(gl, gl.FRAGMENT_SHADER, fragmentSource));
+            gl.linkProgram(program);
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                throw new Error('Link: ' + gl.getProgramInfoLog(program));
+            }
+            gl.useProgram(program);
+
+            const buffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+                -1, -1,
+                 1, -1,
+                -1,  1,
+                 1,  1
+            ]), gl.STATIC_DRAW);
+            const aPos = gl.getAttribLocation(program, 'aPos');
+            gl.enableVertexAttribArray(aPos);
+            gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+            const tex = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+
+            state.captureGL = {
+                gl,
+                program,
+                buffer,
+                tex,
+                uTex: gl.getUniformLocation(program, 'uTex'),
+                uRect: gl.getUniformLocation(program, 'uRect'),
+                uMirror: gl.getUniformLocation(program, 'uMirror'),
+                uFilter: gl.getUniformLocation(program, 'uFilter')
+            };
+        } catch (e) {
+            console.warn('Capture WebGL unavailable:', e);
+            state.captureGL = null;
+            try { state.capture2D = captureCanvas.getContext('2d', { alpha: false }); } catch (e2) { state.capture2D = null; }
+        }
+    }
+
+    function destroyCaptureGL() {
+        const g = state.captureGL;
+        if (!g) return;
+        try { g.gl.deleteProgram(g.program); } catch (e) { /* noop */ }
+        try { g.gl.deleteTexture(g.tex); } catch (e) { /* noop */ }
+        try { g.gl.deleteBuffer(g.buffer); } catch (e) { /* noop */ }
+        state.captureGL = null;
+    }
+
+    function startCaptureRenderLoop() {
+        if (state.captureDrawRAF) cancelAnimationFrame(state.captureDrawRAF);
+        let last = 0;
+        const step = (ts) => {
+            if (state.mode !== 'capture' || !state.captureStream) return;
+            if (!last || ts - last >= 1000 / 30) {
+                last = ts;
+                renderCaptureFrame();
+            }
+            state.captureDrawRAF = requestAnimationFrame(step);
+        };
+        state.captureDrawRAF = requestAnimationFrame(step);
+    }
+
+    function applyCaptureCpuFilter(ctx, width, height, filterName) {
+        if (!filterName || filterName === 'none') return;
+        const image = ctx.getImageData(0, 0, width, height);
+        const d = image.data;
+        const clamp255 = (v) => Math.max(0, Math.min(255, v));
+        for (let i = 0; i < d.length; i += 4) {
+            let r = d[i] / 255;
+            let g = d[i + 1] / 255;
+            let b = d[i + 2] / 255;
+            let nr = r;
+            let ng = g;
+            let nb = b;
+            const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            switch (filterName) {
+                case 'grayscale':
+                    nr = ng = nb = luma;
+                    break;
+                case 'sepia':
+                    nr = 0.393 * r + 0.769 * g + 0.189 * b;
+                    ng = 0.349 * r + 0.686 * g + 0.168 * b;
+                    nb = 0.272 * r + 0.534 * g + 0.131 * b;
+                    break;
+                case 'vintage':
+                    nr = (0.393 * r + 0.769 * g + 0.189 * b) * 0.5 + r * 0.5;
+                    ng = (0.349 * r + 0.686 * g + 0.168 * b) * 0.5 + g * 0.5;
+                    nb = (0.272 * r + 0.534 * g + 0.131 * b) * 0.5 + b * 0.5;
+                    nr = (nr - 0.5) * 1.2 + 0.5;
+                    ng = (ng - 0.5) * 1.2 + 0.5;
+                    nb = (nb - 0.5) * 1.2 + 0.5;
+                    nr *= 0.9; ng *= 0.9; nb *= 0.9;
+                    break;
+                case 'contrast':
+                    nr = ((r - 0.5) * 1.8 + 0.5) * 1.1;
+                    ng = ((g - 0.5) * 1.8 + 0.5) * 1.1;
+                    nb = ((b - 0.5) * 1.8 + 0.5) * 1.1;
+                    break;
+                case 'invert':
+                    nr = 1 - r; ng = 1 - g; nb = 1 - b;
+                    break;
+                case 'warm':
+                    nr = ((0.393 * r + 0.769 * g + 0.189 * b) * 0.3 + r * 0.7);
+                    ng = ((0.349 * r + 0.686 * g + 0.168 * b) * 0.3 + g * 0.7);
+                    nb = ((0.272 * r + 0.534 * g + 0.131 * b) * 0.3 + b * 0.7);
+                    nr = luma + (nr - luma) * 1.4;
+                    ng = luma + (ng - luma) * 1.4;
+                    nb = luma + (nb - luma) * 1.4;
+                    nr *= 1.05; ng *= 1.05; nb *= 1.05;
+                    break;
+                case 'cool':
+                    nr = luma + (r - luma) * 0.8;
+                    ng = luma + (g - luma) * 0.8;
+                    nb = luma + (b - luma) * 0.8;
+                    const r2 = -0.574 * nr + 1.43 * ng + 0.144 * nb;
+                    const g2 = ng;
+                    const b2 = 0.426 * nr + nb;
+                    nr = r2 * 1.05; ng = g2 * 1.05; nb = b2 * 1.05;
+                    break;
+                case 'saturate':
+                    nr = luma + (r - luma) * 2.5;
+                    ng = luma + (g - luma) * 2.5;
+                    nb = luma + (b - luma) * 2.5;
+                    break;
+                default:
+                    break;
+            }
+            d[i] = clamp255(nr * 255);
+            d[i + 1] = clamp255(ng * 255);
+            d[i + 2] = clamp255(nb * 255);
+        }
+        ctx.putImageData(image, 0, 0);
+    }
+
+    function renderCaptureFrame() {
+        if (!captureVideo || captureVideo.readyState < 2 || !captureVideo.videoWidth) return;
+        const dims = captureCrop();
+        if (!dims) return;
+
+        const lock = state.captureRecordingLock;
+        const outW = lock ? lock.width : dims.outW;
+        const outH = lock ? lock.height : dims.outH;
+        const rect = lock ? lock.rect : {
+            x: dims.rectX,
+            y: dims.rectY,
+            w: dims.rectW,
+            h: dims.rectH
+        };
+
+        if (captureCanvas.width !== outW || captureCanvas.height !== outH) {
+            captureCanvas.width = outW;
+            captureCanvas.height = outH;
+        }
+
+        if (state.captureGL) {
+            const g = state.captureGL;
+            const gl = g.gl;
+            gl.viewport(0, 0, outW, outH);
+            gl.useProgram(g.program);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, g.tex);
+            try {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, captureVideo);
+            } catch (e) {
+                return;
+            }
+            gl.uniform1i(g.uTex, 0);
+            gl.uniform4f(g.uRect, rect.x, rect.y, rect.w, rect.h);
+            gl.uniform1f(g.uMirror, state.captureFacing === 'user' ? 1 : 0);
+            gl.uniform1i(g.uFilter, CAPTURE_FILTER_INDEX[state.captureFilter] || 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            return;
+        }
+
+        if (state.capture2D) {
+            const ctx = state.capture2D;
+            ctx.save();
+            ctx.clearRect(0, 0, outW, outH);
+            if (state.captureFacing === 'user') {
+                ctx.translate(outW, 0);
+                ctx.scale(-1, 1);
+            }
+            ctx.drawImage(captureVideo, dims.sx, dims.sy, dims.sw, dims.sh, 0, 0, outW, outH);
+            ctx.restore();
+            if (state.captureFilter !== 'none') {
+                try { applyCaptureCpuFilter(ctx, outW, outH, state.captureFilter); } catch (e) { /* noop */ }
+            }
+        }
+    }
+
+    function flashCapture() {
+        const flash = $('#capture-flash');
+        if (!flash) return;
+        flash.classList.remove('fire');
+        // Fuerza un reflow para que la animación se reproduzca otra vez.
+        void flash.offsetWidth;
+        flash.classList.add('fire');
+    }
+
+    async function capturePhoto() {
+        if (!state.captureStream || !captureVideo.videoWidth) {
+            showCaptureToast(t('capture.photoError'), 'error');
+            return;
+        }
+        try {
+            renderCaptureFrame();
+            flashCapture();
+            const blob = await new Promise((resolve) => {
+                if (!captureCanvas.toBlob) { resolve(null); return; }
+                captureCanvas.toBlob(resolve, 'image/jpeg', 0.95);
+            });
+            if (!blob) throw new Error('No image blob');
+            const file = new File([blob], `lensvia-${captureStamp()}.jpg`, { type: 'image/jpeg' });
+            showCapturePreview(file, 'photo');
+            showCaptureToast(t('capture.photoDone'), 'success');
+        } catch (e) {
+            console.error('Photo capture error:', e);
+            showCaptureToast(t('capture.photoError'), 'error');
+        }
+    }
+
+    function pickRecorderMime() {
+        if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+        const options = [
+            'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+            'video/mp4;codecs=h264,aac',
+            'video/mp4',
+            'video/webm;codecs=vp9,opus',
+            'video/webm;codecs=vp8,opus',
+            'video/webm'
+        ];
+        for (const type of options) {
+            try {
+                if (MediaRecorder.isTypeSupported(type)) return type;
+            } catch (e) { /* noop */ }
+        }
+        return '';
+    }
+
+    function startCaptureRecording() {
+        if (!state.captureStream || !captureVideo.videoWidth) {
+            showCaptureToast(t('capture.videoError'), 'error');
+            return;
+        }
+        if (typeof MediaRecorder === 'undefined' || !captureCanvas.captureStream) {
+            showCaptureToast(t('capture.recordUnsupported'), 'error');
+            return;
+        }
+
+        renderCaptureFrame();
+        const dims = captureCrop();
+        if (!dims || !captureCanvas.width || !captureCanvas.height) {
+            showCaptureToast(t('capture.videoError'), 'error');
+            return;
+        }
+
+        const mime = pickRecorderMime();
+        const recorderOptions = mime ? { mimeType: mime } : {};
+        let canvasStream = null;
+        let recordStream = null;
+        let recorder = null;
+
+        try {
+            canvasStream = captureCanvas.captureStream(30);
+            const audioTracks = state.captureStream.getAudioTracks();
+            recordStream = new MediaStream([
+                ...canvasStream.getVideoTracks(),
+                ...audioTracks
+            ]);
+            recorder = new MediaRecorder(recordStream, recorderOptions);
+        } catch (e) {
+            console.warn('Recorder with audio failed, trying video only:', e);
+            try {
+                canvasStream = canvasStream || captureCanvas.captureStream(30);
+                const videoOnly = new MediaStream([canvasStream.getVideoTracks()[0]]);
+                try {
+                    recorder = new MediaRecorder(videoOnly, recorderOptions);
+                } catch (e2) {
+                    recorder = new MediaRecorder(videoOnly);
+                }
+            } catch (e2) {
+                console.error('Recorder unavailable:', e2);
+                showCaptureToast(t('capture.recordUnsupported'), 'error');
+                return;
+            }
+        }
+
+        const recordToken = ++state.captureRecordToken;
+        state.captureChunks = [];
+        state.captureRecordingLock = {
+            width: captureCanvas.width,
+            height: captureCanvas.height,
+            rect: {
+                x: dims.rectX,
+                y: dims.rectY,
+                w: dims.rectW,
+                h: dims.rectH
+            }
+        };
+
+        recorder.ondataavailable = (event) => {
+            if (recordToken === state.captureRecordToken && event.data && event.data.size) {
+                state.captureChunks.push(event.data);
+            }
+        };
+        recorder.onstop = () => {
+            if (recordToken !== state.captureRecordToken) return;
+            const chunks = state.captureChunks;
+            state.captureChunks = [];
+            state.captureRecording = false;
+            state.captureRecordingLock = null;
+            stopCaptureRecordTimer();
+            updateCaptureUI();
+
+            if (!chunks.length || state.mode !== 'capture') return;
+
+            const type = recorder.mimeType || mime || 'video/mp4';
+            const blob = new Blob(chunks, { type });
+            const ext = /mp4/i.test(type) ? 'mp4' : 'webm';
+            const file = new File([blob], `lensvia-${captureStamp()}.${ext}`, { type });
+            showCapturePreview(file, 'video');
+            showCaptureToast(t('capture.videoDone'), 'success');
+        };
+
+        state.captureRecorder = recorder;
+        state.captureRecording = true;
+        try {
+            recorder.start(1000);
+        } catch (e) {
+            state.captureRecording = false;
+            state.captureRecordingLock = null;
+            state.captureRecorder = null;
+            showCaptureToast(t('capture.videoError'), 'error');
+            updateCaptureUI();
+            return;
+        }
+        startCaptureRecordTimer();
+        updateCaptureUI();
+    }
+
+    function stopCaptureRecording() {
+        if (!state.captureRecorder) return;
+        if (state.captureRecorder.state !== 'inactive') {
+            try { state.captureRecorder.stop(); } catch (e) { /* noop */ }
+        }
+        state.captureRecording = false;
+        state.captureRecordingLock = null;
+        stopCaptureRecordTimer();
+        updateCaptureUI();
+    }
+
+    function startCaptureRecordTimer() {
+        stopCaptureRecordTimer();
+        state.captureRecordStartedAt = Date.now();
+        const label = $('#capture-rec-time');
+        if (label) label.textContent = '00:00';
+        state.captureRecordTimer = setInterval(() => {
+            const seconds = Math.floor((Date.now() - state.captureRecordStartedAt) / 1000);
+            const mins = String(Math.floor(seconds / 60)).padStart(2, '0');
+            const secs = String(seconds % 60).padStart(2, '0');
+            if (label) label.textContent = `${mins}:${secs}`;
+        }, 250);
+    }
+
+    function stopCaptureRecordTimer() {
+        if (state.captureRecordTimer) {
+            clearInterval(state.captureRecordTimer);
+            state.captureRecordTimer = null;
+        }
+    }
+
+    function releaseCapturePreviewURL() {
+        if (state.captureLastURL) {
+            try { URL.revokeObjectURL(state.captureLastURL); } catch (e) { /* noop */ }
+            state.captureLastURL = null;
+        }
+        const img = $('#capture-preview-img');
+        const video = $('#capture-preview-video');
+        if (img) {
+            img.removeAttribute('src');
+            img.classList.add('hidden');
+        }
+        if (video) {
+            try { video.pause(); } catch (e) { /* noop */ }
+            video.removeAttribute('src');
+            video.classList.add('hidden');
+        }
+    }
+
+    function showCapturePreview(file, kind) {
+        releaseCapturePreviewURL();
+        const url = URL.createObjectURL(file);
+        state.captureLastFile = file;
+        state.captureLastKind = kind;
+        state.captureLastURL = url;
+
+        const img = $('#capture-preview-img');
+        const video = $('#capture-preview-video');
+        if (kind === 'photo') {
+            if (img) {
+                img.src = url;
+                img.classList.remove('hidden');
+            }
+            if (video) video.classList.add('hidden');
+        } else {
+            if (video) {
+                video.src = url;
+                video.classList.remove('hidden');
+            }
+            if (img) img.classList.add('hidden');
+        }
+
+        const preview = $('#capture-preview');
+        if (preview) preview.classList.remove('hidden');
+        updateCaptureThumb();
+    }
+
+    function closeCapturePreview() {
+        const preview = $('#capture-preview');
+        if (preview) preview.classList.add('hidden');
+        const video = $('#capture-preview-video');
+        if (video) {
+            try { video.pause(); } catch (e) { /* noop */ }
+        }
+    }
+
+    function discardCapture() {
+        closeCapturePreview();
+        releaseCapturePreviewURL();
+        state.captureLastFile = null;
+        state.captureLastKind = null;
+        clearCaptureThumb();
+    }
+
+    function clearCaptureThumb() {
+        const thumb = $('#capture-gallery');
+        if (!thumb) return;
+        thumb.innerHTML = '';
+        thumb.classList.remove('is-video');
+        thumb.classList.add('hidden');
+    }
+
+    function updateCaptureThumb() {
+        const thumb = $('#capture-gallery');
+        if (!thumb) return;
+        thumb.innerHTML = '';
+        thumb.classList.toggle('hidden', !state.captureLastFile);
+        thumb.classList.toggle('is-video', state.captureLastKind === 'video');
+        if (!state.captureLastFile) return;
+        if (state.captureLastKind === 'photo') {
+            const img = document.createElement('img');
+            img.src = state.captureLastURL;
+            img.alt = '';
+            thumb.appendChild(img);
+        } else {
+            const icon = document.createElement('span');
+            icon.textContent = '▶';
+            thumb.appendChild(icon);
+        }
+    }
+
+    function reopenCapturePreview() {
+        if (!state.captureLastFile) return;
+        showCapturePreview(state.captureLastFile, state.captureLastKind);
+    }
+
+    async function shareCaptureFile() {
+        const file = state.captureLastFile;
+        if (!file) return;
+
+        const nav = navigator;
+        if (nav.share && typeof nav.canShare === 'function') {
+            try {
+                if (nav.canShare({ files: [file] })) {
+                    await nav.share({ files: [file], title: 'Lensvia' });
+                    return;
+                }
+            } catch (e) {
+                if (e && e.name === 'AbortError') return;
+            }
+        }
+
+        // Fallback para navegadores sin Web Share con archivos.
+        try {
+            const a = document.createElement('a');
+            a.href = state.captureLastURL;
+            a.download = file.name;
+            a.rel = 'noopener';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            showCaptureToast(t('capture.downloadStarted'), '');
+        } catch (e) {
+            showCaptureToast(t('capture.shareError'), 'error');
+        }
+    }
+
+    function showCaptureToast(message, type) {
+        const el = $('#capture-toast');
+        if (!el) return;
+        el.textContent = message;
+        el.className = 'capture-toast' + (type ? ' ' + type : '');
+        // El reflow permite reiniciar la transición si ya estaba visible.
+        void el.offsetWidth;
+        el.classList.add('show');
+        if (state.captureToastTimer) clearTimeout(state.captureToastTimer);
+        state.captureToastTimer = setTimeout(() => {
+            el.classList.remove('show');
+            state.captureToastTimer = null;
+        }, 2400);
+    }
+
+    function hideCaptureToast() {
+        const el = $('#capture-toast');
+        if (el) el.classList.remove('show');
+        if (state.captureToastTimer) {
+            clearTimeout(state.captureToastTimer);
+            state.captureToastTimer = null;
+        }
+    }
+
     // ─── Battery Monitor ────────────────────────────────────
     async function monitorBattery() {
         try {
@@ -1506,8 +2786,7 @@ facingMode: 'environment', // 'user' or 'environment'
         state.socket = null;
         try { localStorage.removeItem(LAST_ROOM_KEY); } catch (e) { /* noop */ }
 
-        cameraScreen.classList.remove('active');
-        connectScreen.classList.add('active');
+        showScreen('connect');
         connectBtn.disabled = false;
         showStatus(t('native.disconnected'), '');
     }
@@ -1523,35 +2802,51 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-            requestWakeLock();
-            if (state.stream) {
-                const videoTrack = state.stream.getVideoTracks()[0];
-                if (videoTrack && videoTrack.readyState === 'ended') {
-                    startCamera();
+        // iOS para la cámara al ir a segundo plano: si estaba grabando, se
+        // cierra el clip para no perderlo y no dejar el MediaRecorder colgado.
+        if (document.visibilityState === 'hidden') {
+            if (state.mode === 'capture' && state.captureRecording) stopCaptureRecording();
+            return;
+        }
+
+        requestWakeLock();
+
+        if (state.mode === 'capture') {
+            const captureTrack = state.captureStream && state.captureStream.getVideoTracks()[0];
+            if (!captureTrack || captureTrack.readyState === 'ended') {
+                startCaptureCamera();
+            }
+            return;
+        }
+
+        if (state.mode !== 'scan') return;
+
+        if (state.stream) {
+            const videoTrack = state.stream.getVideoTracks()[0];
+            if (videoTrack && videoTrack.readyState === 'ended') {
+                startCamera();
+            }
+        }
+        // Al volver a la página, reanuda el socket si se había caído
+        // para reconectar solo sin tocar nada.
+        if (state.roomId && state.socket && !state.socket.connected) {
+            try { state.socket.connect(); } catch (e) {}
+        }
+        // En iOS la cámara se para al ir a segundo plano: al volver, la
+        // negociación con el PC suele haber muerto. Se rehace para que
+        // el usuario no tenga que tocar nada.
+        if (state.stream && state.socket && state.socket.connected) {
+            let rehacer = false;
+            for (const id of Array.from(state.knownPeers)) {
+                const rtc = state.rtcs[id];
+                let st = 'closed';
+                try { st = (rtc && rtc.peerConnection) ? rtc.peerConnection.connectionState : 'closed'; } catch (e) { st = 'closed'; }
+                if (!rtc || st === 'closed' || st === 'failed') {
+                    removePeer(id);
+                    rehacer = true;
                 }
             }
-            // Al volver a la página, reanuda el socket si se había caído
-            // para reconectar solo sin tocar nada.
-            if (state.roomId && state.socket && !state.socket.connected) {
-                try { state.socket.connect(); } catch (e) {}
-            }
-            // En iOS la cámara se para al ir a segundo plano: al volver, la
-            // negociación con el PC suele haber muerto. Se rehace para que
-            // el usuario no tenga que tocar nada.
-            if (state.stream && state.socket && state.socket.connected) {
-                let rehacer = false;
-                for (const id of Array.from(state.knownPeers)) {
-                    const rtc = state.rtcs[id];
-                    let st = 'closed';
-                    try { st = (rtc && rtc.peerConnection) ? rtc.peerConnection.connectionState : 'closed'; } catch (e) { st = 'closed'; }
-                    if (!rtc || st === 'closed' || st === 'failed') {
-                        removePeer(id);
-                        rehacer = true;
-                    }
-                }
-                if (rehacer) initWebRTC();
-            }
+            if (rehacer) initWebRTC();
         }
     });
     window.addEventListener('online', () => {
@@ -1563,6 +2858,15 @@ facingMode: 'environment', // 'user' or 'environment'
     document.addEventListener('beauty-detector-unavailable', () => {
         // El detector de rostro no cargó: se revierte la belleza y se avisa para
         // no quedarse con un "Activado" que no hace nada ni emborrona el video.
+        if (state.mode === 'capture') {
+            // attachCaptureBeauty() comprueba esta marca al terminar de cargar
+            // y deja la cámara cruda con el aviso correspondiente.
+            state.captureBeautyUnavailable = true;
+            state.beautyConfig.on = false;
+            syncBeautyUI();
+            updateCaptureBeautyUI();
+            return;
+        }
         if (state.beautyOn) stopBeauty();
         state.beautyConfig.on = false;
         state.beautyConfig.faceMode = true;
