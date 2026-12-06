@@ -869,6 +869,24 @@ body.dragging .win:not(.win-dragging) {
     color: var(--accent-light);
 }
 
+.room-pin-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 8px;
+    background: rgba(10, 132, 255, 0.12);
+    border: 1px solid rgba(10, 132, 255, 0.22);
+}
+
+.room-pin {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    color: var(--accent-light);
+}
+
 .connect-url {
     display: flex;
     align-items: center;

@@ -271,7 +271,9 @@ app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     }
     // La IP se recalcula en vivo para que refleje la red actual.
     const ip = getServerIP();
-    const key = rooms.get(room) ? rooms.get(room).secret : '';
+    const roomInfo = rooms.get(room);
+    const key = roomInfo ? roomInfo.secret : '';
+    const pin = roomInfo && roomInfo.pin ? roomInfo.pin : '';
     // El escritorio manda su idioma para que el móvil abra ya traducido.
     const langParam = typeof req.query.lang === 'string' ? req.query.lang.slice(0, 12) : '';
     const langQuery = langParam ? `&lang=${encodeURIComponent(langParam)}` : '';
@@ -283,7 +285,7 @@ app.get('/api/qrcode/:room', localOnly, async (req, res) => {
     try {
         const opts = { width: 300, margin: 2, color: { dark: '#000000', light: '#ffffff' } };
         const qr = await QRCode.toDataURL(entryUrl, opts);
-        res.json({ qr, url: entryUrl, appQr: qr, appUrl: entryUrl, webQr: qr, webUrl: entryUrl, key });
+        res.json({ qr, url: entryUrl, appQr: qr, appUrl: entryUrl, webQr: qr, webUrl: entryUrl, key, pin });
     } catch (err) {
         res.status(500).json({ error: 'Failed to generate QR code' });
     }
@@ -508,12 +510,26 @@ function newRoomSecret() {
     return crypto.randomBytes(24).toString('base64url');
 }
 
+// PIN corto para conectar escribiendo solo "CODIGO PIN" (el secreto del QR es
+// demasiado largo para teclearlo en el iPhone). Es un segundo factor débil,
+// pensado para la misma red local; el QR sigue usando el secreto completo.
+function newRoomPin() {
+    return String(crypto.randomInt(100000, 1000000));
+}
+
 function secretMatches(room, provided) {
     if (!room || typeof room.secret !== 'string' || typeof provided !== 'string') return false;
     const a = Buffer.from(room.secret);
     const b = Buffer.from(provided);
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
+}
+
+// Acepta el secreto del QR o el PIN corto que muestra el PC.
+function roomKeyMatches(room, provided) {
+    if (!room || typeof provided !== 'string') return false;
+    if (room.pin && provided === String(room.pin)) return true;
+    return secretMatches(room, provided);
 }
 
 // ─── Socket.IO Events ──────────────────────────────────────────
@@ -587,9 +603,11 @@ function attachSocketHandlers(socketServer) {
         }
         const roomId = generateRoomId();
         const secret = newRoomSecret();
+        const pin = newRoomPin();
         rooms.set(roomId, {
             id: roomId,
             secret,
+            pin,
             ownerId: socket.id,
             desktops: [socket.id],
             monitors: [],
@@ -603,8 +621,9 @@ function attachSocketHandlers(socketServer) {
         console.log(`🏠 Room created: ${roomId} by ${socket.id}`);
         if (typeof callback === 'function') {
             // El secreto viaja en la respuesta: el escritorio lo usa al
-            // reconectar y lo mete en la URL del QR para el teléfono.
-            callback({ roomId, key: secret, ip: getServerIP(), port: PORT });
+            // reconectar y lo mete en la URL del QR para el teléfono. El PIN
+            // es la alternativa corta para escribirla a mano en el iPhone.
+            callback({ roomId, key: secret, pin, ip: getServerIP(), port: PORT });
         }
     });
 
@@ -627,7 +646,7 @@ function attachSocketHandlers(socketServer) {
             || socket.handshake.address === '::1'
             || socket.handshake.address === '::ffff:127.0.0.1';
         const isLocalMonitor = role === 'monitor' && fromThisPc;
-        if (!isLocalMonitor && !secretMatches(room, data.key)) {
+        if (!isLocalMonitor && !roomKeyMatches(room, data.key)) {
             if (typeof callback === 'function') {
                 callback({ error: 'Unauthorized', code: 'NEED_KEY' });
             }

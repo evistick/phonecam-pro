@@ -248,20 +248,42 @@
             <img class="app-icon" src="icon.png" alt="Lensvia">
             <h1>Lensvia</h1>
             <p class="subtitle" data-i18n="native.subtitle">Conecta tu iPhone al PC</p>
-            <p class="hint" data-i18n="native.hint">La sala se detecta sola al conectar</p>
+
+            <button id="btn-connect-qr" class="connect-qr-btn" type="button">
+                <span class="connect-qr-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M4 9V7.5A2.5 2.5 0 0 1 6.5 5H8"/>
+                        <path d="M16 5h1.5A2.5 2.5 0 0 1 20 7.5V9"/>
+                        <path d="M20 15v1.5a2.5 2.5 0 0 1-2.5 2.5H16"/>
+                        <path d="M8 19H6.5A2.5 2.5 0 0 1 4 16.5V15"/>
+                        <rect x="7.5" y="7.5" width="9" height="9" rx="1.6"/>
+                        <path d="M10 10h1M13 10h1M10 13h1M13 13h1"/>
+                    </svg>
+                </span>
+                <span class="connect-qr-copy">
+                    <strong data-i18n="native.qrScan">Escanear QR del PC</strong>
+                    <small data-i18n="native.scanQrDesc">Abre el QR en la app del PC y apunta la cámara</small>
+                </span>
+                <span class="connect-qr-chevron" aria-hidden="true">›</span>
+            </button>
+
+            <div class="connect-or"><span data-i18n="native.orManual">o conecta manualmente</span></div>
 
             <div class="input-group">
                 <label for="server-input" data-i18n="native.ipLabel">IP de tu PC</label>
                 <div class="input-with-action">
                     <input type="text" id="server-input" placeholder="192.168.3.6" inputmode="decimal" pattern="[0-9.,:]*" autocomplete="off" autocapitalize="off" spellcheck="false">
-                    <button id="btn-scan-qr" class="input-qr-btn" type="button" data-i18n-aria="native.qrScan" aria-label="Escanear QR del PC">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6A2 2 0 0 1 10.4 3.5h3.2a2 2 0 0 1 1.7.9l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
-                            <circle cx="12" cy="12.2" r="3.2"/>
-                        </svg>
-                    </button>
+                    <button id="btn-paste-server" class="input-paste-btn" type="button" data-i18n="native.paste">Pegar</button>
                 </div>
-                <p class="input-hint" data-i18n="native.qrHintShort">Toca la cámara para escanear el QR del PC</p>
+            </div>
+
+            <div class="input-group">
+                <label for="room-input" data-i18n="native.roomLabel">Código de sala (opcional)</label>
+                <div class="input-with-action">
+                    <input type="text" id="room-input" class="input-code" placeholder="ABC123 + PIN" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                    <button id="btn-paste-room" class="input-paste-btn" type="button" data-i18n="native.paste">Pegar</button>
+                </div>
+                <p class="input-hint" data-i18n="native.roomHint">Pega el código completo del PC (código de sala y PIN).</p>
             </div>
 
             <button id="connect-btn" class="btn-primary">
@@ -269,6 +291,9 @@
             </button>
 
             <div id="connect-status" class="status-msg"></div>
+
+            <button id="connect-help-toggle" class="connect-help" type="button" aria-expanded="false" data-i18n="native.helpToggle">¿No conecta?</button>
+            <p id="connect-help-box" class="connect-help-box hidden" data-i18n="native.helpTips"></p>
         </div>
     </div>
 

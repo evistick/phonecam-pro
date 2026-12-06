@@ -12,6 +12,7 @@
         rtc: null,
         roomId: null,
         roomKey: null,
+        roomPin: null,
         remoteStream: null,
         mediaRecorder: null,
         recordedChunks: [],
@@ -108,6 +109,7 @@
     const qrImage = $('#qr-image');
     const qrLoading = $('#qr-loading');
     const roomCode = $('#room-code');
+    const roomPinEl = $('#room-pin');
     const mobileUrl = $('#mobile-url');
     const connectionBadge = $('#connection-badge');
     const connectionText = $('#connection-text');
@@ -313,6 +315,10 @@ state.socket.on('peer-joined', (data) => {
             state.qrApp = data.appQr; state.urlApp = data.appUrl;
             state.qrWeb = data.webQr; state.urlWeb = data.webUrl;
             if (data.key) state.roomKey = data.key;
+            if (data.pin) {
+                state.roomPin = data.pin;
+                if (roomPinEl) roomPinEl.textContent = data.pin;
+            }
             applyConnectMode(state.connectMode);
             updateObsUrl();
         } catch (err) {
@@ -365,7 +371,9 @@ state.socket.on('peer-joined', (data) => {
             // Clave de la sala: autoriza al teléfono a entrar. Viaja dentro de
             // la URL del QR, así que solo entra quien tenga el QR.
             state.roomKey = response.key || '';
+            state.roomPin = response.pin || '';
             roomCode.textContent = response.roomId;
+            if (roomPinEl) roomPinEl.textContent = state.roomPin || '------';
             console.log('🏠 Room created:', response.roomId);
 
             // Fetch QR code
@@ -1557,10 +1565,11 @@ state.socket.on('peer-joined', (data) => {
 
         // Copy buttons
         $('#btn-copy-code').addEventListener('click', () => {
-            // Se copia "CODIGO CLAVE" para poder escribirlo a mano en el
-            // teléfono (el QR ya lo incluye, esto es para cuando se teclea).
+            // Se copia "CODIGO PIN": el PIN es corto y se puede teclear en el
+            // iPhone. El QR sigue llevando el secreto completo.
             const code = roomCode.textContent || '';
-            const full = state.roomKey ? `${code} ${state.roomKey}` : code;
+            const secret = state.roomPin || state.roomKey || '';
+            const full = secret ? `${code} ${secret}` : code;
             copyToClipboard(full);
             showToast(t('toast.codeCopied'), 'success');
         });

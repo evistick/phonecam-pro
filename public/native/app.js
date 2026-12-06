@@ -15,6 +15,7 @@
 
     const state = {
         socket: null,
+        socketUrl: null,
         rtc: null,
         rtcs: {}, // multi-peer: peerId -> LensviaRTC
         knownPeers: new Set(),
@@ -235,10 +236,19 @@ facingMode: 'environment', // 'user' or 'environment'
         if (featureVideo) featureVideo.addEventListener('click', () => openEditor('video'));
 
         // Escáner QR del PC (pantalla de conexión)
-        const qrLaunch = $('#btn-scan-qr');
+        const qrLaunch = $('#btn-connect-qr');
         if (qrLaunch) qrLaunch.addEventListener('click', openQrScanner);
         const qrClose = $('#qr-close');
         if (qrClose) qrClose.addEventListener('click', () => closeQrScanner(false));
+
+        // Pegar desde el portapapeles: en iPhone evita teclear IP, código y clave.
+        const pasteServer = $('#btn-paste-server');
+        if (pasteServer) pasteServer.addEventListener('click', () => pasteIntoConnection('server'));
+        const pasteRoom = $('#btn-paste-room');
+        if (pasteRoom) pasteRoom.addEventListener('click', () => pasteIntoConnection('room'));
+
+        const helpToggle = $('#connect-help-toggle');
+        if (helpToggle) helpToggle.addEventListener('click', () => setConnectHelp(!isConnectHelpOpen()));
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && !$('#qr-overlay')?.classList.contains('hidden')) {
                 closeQrScanner(false);
@@ -497,6 +507,110 @@ facingMode: 'environment', // 'user' or 'environment'
     let qrToken = 0;
     let qrLastCheck = 0;
 
+    // ─── Conexión: URL, código de sala y ayuda ──────────────
+
+    // Cierra el socket actual y olvida su dirección. Sin esto, tras un intento
+    // fallido el socket seguía reintentando contra la IP vieja y el QR nuevo
+    // (u otra IP escrita a mano) no se usaba nunca: se quedaba "Conectando…".
+    function resetSocket() {
+        if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
+        if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
+        if (state.socket) {
+            try { state.socket.removeAllListeners(); } catch (e) { /* noop */ }
+            try { state.socket.disconnect(); } catch (e) { /* noop */ }
+            state.socket = null;
+        }
+        state.socketUrl = null;
+        state.lastAutoJoin = null;
+        state.reconnecting = false;
+    }
+
+    // Acepta "192.168.1.5", "192.168.1.5:3001" o la URL completa que copia el
+    // PC (http://ip:3001/mobile/?room=…&key=…). Devuelve también sala y clave
+    // si vienen dentro de la URL.
+    function parseConnectionText(raw) {
+        const text = String(raw || '').trim();
+        if (!text || /\s/.test(text)) return null;
+
+        let candidate = text;
+        if (!/^https?:\/\//i.test(candidate)) {
+            if (/[?&]room=/i.test(candidate)) candidate = 'http://' + candidate;
+            else candidate = normalize(candidate);
+        }
+
+        let url;
+        try { url = new URL(candidate); } catch (e) { return null; }
+        if (!url.hostname || !/^[a-z0-9.-]+$/i.test(url.hostname)) return null;
+
+        return {
+            serverUrl: url.origin,
+            room: (url.searchParams.get('room') || '').trim().toUpperCase(),
+            key: url.searchParams.get('key') || ''
+        };
+    }
+
+    function isConnectHelpOpen() {
+        const box = $('#connect-help-box');
+        return !!(box && !box.classList.contains('hidden'));
+    }
+
+    function setConnectHelp(open) {
+        const box = $('#connect-help-box');
+        const toggle = $('#connect-help-toggle');
+        if (box) box.classList.toggle('hidden', !open);
+        if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    function showConnectError(serverUrl) {
+        let host = serverUrl || '';
+        try { host = new URL(serverUrl).host; } catch (e) { /* noop */ }
+        showStatus(t('native.connectFailed', { host }) + ' ' + t('native.connectHint'), 'error');
+        setConnectHelp(true);
+    }
+
+    // Rellena IP + código desde el portapapeles. Si el texto es una URL
+    // completa del PC, se separan host, sala y clave automáticamente.
+    async function pasteIntoConnection(target) {
+        const serverInput = $('#server-input');
+        const roomInput = $('#room-input');
+        let text = '';
+        try {
+            text = (await navigator.clipboard.readText()) || '';
+        } catch (e) {
+            text = '';
+        }
+        text = text.trim();
+        if (!text) {
+            showStatus(t('native.pasteFailed'), 'error');
+            return;
+        }
+
+        const parsed = parseConnectionText(text);
+        if (parsed && parsed.room) {
+            if (serverInput) serverInput.value = parsed.serverUrl.replace(/^https?:\/\//i, '');
+            if (roomInput) roomInput.value = parsed.room + (parsed.key ? ' ' + parsed.key : '');
+            showStatus(t('native.pasted'), 'success');
+            return;
+        }
+        if (parsed && parsed.serverUrl) {
+            if (target === 'server' && serverInput) {
+                serverInput.value = parsed.serverUrl.replace(/^https?:\/\//i, '');
+            } else if (roomInput) {
+                roomInput.value = text;
+            }
+            showStatus(t('native.pasted'), 'success');
+            return;
+        }
+        if (target === 'server' && serverInput) {
+            const clean = sanitizeServerValue(text);
+            if (clean) serverInput.value = clean;
+        } else if (roomInput) {
+            const m = text.match(/^([A-Za-z0-9]{4,12})\s+(\S+)$/);
+            roomInput.value = m ? `${m[1].toUpperCase()} ${m[2]}` : text;
+        }
+        showStatus(t('native.pasted'), 'success');
+    }
+
     function setQrHint(text, type) {
         const el = $('#qr-hint');
         if (!el) return;
@@ -530,8 +644,8 @@ facingMode: 'environment', // 'user' or 'environment'
                 audio: false,
                 video: {
                     facingMode: { ideal: 'environment' },
-                    width: { ideal: 1280 },
-                    height: { ideal: 720 }
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
                 }
             });
             if (token !== qrToken) {
@@ -573,24 +687,36 @@ facingMode: 'environment', // 'user' or 'environment'
         if (!video || !canvas || !window.jsQR) return;
 
         const now = performance.now();
-        if (now - qrLastCheck > 110 && video.readyState >= 2 && video.videoWidth) {
+        if (now - qrLastCheck > 90 && video.readyState >= 2 && video.videoWidth) {
             qrLastCheck = now;
             const vw = video.videoWidth;
             const vh = video.videoHeight;
-            const scale = Math.min(1, 640 / vw);
-            const w = Math.round(vw * scale);
-            const h = Math.round(vh * scale);
-            if (canvas.width !== w || canvas.height !== h) {
-                canvas.width = w;
-                canvas.height = h;
-            }
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
-            ctx.drawImage(video, 0, 0, w, h);
+
+            // El marco del escáner está en el centro: primero se decodifica un
+            // recorte central (más píxeles por módulo del QR) y, si falla, el
+            // fotograma completo. Así funciona con QR pequeños en el monitor.
+            const side = Math.round(Math.min(vw, vh) * 0.72);
+            const attempts = [
+                { sx: Math.round((vw - side) / 2), sy: Math.round((vh - side) / 2), sw: side, sh: side, max: 800 },
+                { sx: 0, sy: 0, sw: vw, sh: vh, max: 720 }
+            ];
+
             let code = null;
-            try {
-                const img = ctx.getImageData(0, 0, w, h);
-                code = window.jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
-            } catch (e) { /* frame no listo */ }
+            for (const a of attempts) {
+                const w = Math.max(1, Math.min(a.max, a.sw));
+                const h = Math.max(1, Math.round(a.sh * (w / a.sw)));
+                if (canvas.width !== w || canvas.height !== h) {
+                    canvas.width = w;
+                    canvas.height = h;
+                }
+                try {
+                    ctx.drawImage(video, a.sx, a.sy, a.sw, a.sh, 0, 0, w, h);
+                    const img = ctx.getImageData(0, 0, w, h);
+                    code = window.jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' });
+                } catch (e) { code = null; }
+                if (code && code.data) break;
+            }
 
             if (code && code.data) {
                 if (applyQrPayload(code.data)) return;
@@ -613,16 +739,23 @@ facingMode: 'environment', // 'user' or 'environment'
         const host = url.hostname;
         const port = url.port;
 
-        // Si ya había una conexión a otro PC, se corta para no quedarse
-        // pegado a la sala anterior.
-        if (state.socket && state.socket.connected) {
-            try { state.socket.disconnect(); } catch (e) { /* noop */ }
-            state.socket = null;
+        // Siempre se corta el socket anterior (aunque estuviera reintentando):
+        // si no, se seguía usando la IP vieja y el QR nuevo no conectaba.
+        resetSocket();
+        state.serverUrl = null;
+
+        // Si la sesión anterior ya había encendido la cámara, se apaga: la
+        // nueva sala necesita su propio stream/WebRTC limpio.
+        if (state.stream) {
+            try { state.stream.getTracks().forEach((tr) => tr.stop()); } catch (e) { /* noop */ }
+            state.stream = null;
+            if (localVideo) localVideo.srcObject = null;
         }
 
         const input = $('#server-input');
         if (input) input.value = port && port !== String(NATIVE_HTTP_PORT) ? `${host}:${port}` : host;
-        state.serverUrl = null;
+        const roomInput = $('#room-input');
+        if (roomInput) roomInput.value = room || '';
 
         if (room) {
             state.roomId = room;
@@ -818,11 +951,16 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // El usuario puede teclear "CODIGO CLAVE" (o solo "CODIGO" si ya vino del QR).
+    // La clave guardada solo se reutiliza para la MISMA sala: si cambia el
+    // código, no se manda una clave de otra sala.
     function splitRoomAndKey(raw) {
         const text = String(raw || '').trim();
+        if (!text) return { room: '', key: '' };
         const m = text.match(/^([A-Za-z0-9]{4,12})\s+(\S+)$/);
         if (m) return { room: m[1].toUpperCase(), key: m[2] };
-        return { room: text.toUpperCase(), key: state.roomKey || '' };
+        const room = text.toUpperCase();
+        const key = (state.roomId === room && state.roomKey) ? state.roomKey : '';
+        return { room, key };
     }
 
     // Entra a la sala actual y, si todo va bien, enciende la cámara.
@@ -844,7 +982,7 @@ facingMode: 'environment', // 'user' or 'environment'
                     return;
                 }
                 showStatus(sinClave
-                    ? t('native.wrongCode')
+                    ? t('native.needKey')
                     : t('native.roomNotFound'), 'error');
                 connectBtn.disabled = false;
                 returnToConnect();
@@ -877,21 +1015,54 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     function connect(explicitRoom) {
-        const parsed = splitRoomAndKey(explicitRoom || state.roomId || '');
-        const room = parsed.room;
-        if (room) {
-            state.roomKey = parsed.key || null;
-            state.roomId = room;
-            saveRoom(room, state.roomKey);
+        const serverInput = $('#server-input');
+        const roomInput = $('#room-input');
+        const manualValue = serverInput ? serverInput.value.trim() : '';
+
+        // El campo de IP también acepta una URL completa pegada del PC.
+        let parsedServer = null;
+        if (manualValue) {
+            parsedServer = parseConnectionText(manualValue);
+            if (!parsedServer) {
+                showStatus(t('native.badUrl'), 'error');
+                return;
+            }
         }
 
-        // Prefer the IP typed in manual mode; otherwise fall back to the QR/saved server.
-        const manualIp = document.getElementById('server-input')?.value.trim();
-        let serverUrl;
-        if (manualIp) {
-            serverUrl = normalize(manualIp);
-        } else {
-            serverUrl = state.serverUrl || localStorage.getItem('lensvia-server') || null;
+        let serverUrl = parsedServer && parsedServer.serverUrl
+            ? parsedServer.serverUrl
+            : (state.serverUrl || localStorage.getItem('lensvia-server') || null);
+
+        let room = parsedServer ? parsedServer.room : '';
+        let key = parsedServer ? parsedServer.key : '';
+
+        // Código escrito o pegado en su propio campo ("CODIGO CLAVE").
+        const roomText = roomInput ? roomInput.value.trim() : '';
+        if (roomText) {
+            const r = splitRoomAndKey(roomText);
+            if (r.room) {
+                if (!/^[A-Z0-9]{4,12}$/.test(r.room)) {
+                    showStatus(t('native.badRoom'), 'error');
+                    return;
+                }
+                room = r.room;
+                if (r.key) key = r.key;
+            }
+        }
+        if (!room && explicitRoom) {
+            const r = splitRoomAndKey(explicitRoom);
+            room = r.room;
+            key = r.key || key;
+        }
+        if (!room && state.roomId) {
+            room = state.roomId;
+            key = key || state.roomKey || '';
+        }
+
+        if (room) {
+            state.roomKey = key || null;
+            state.roomId = room;
+            saveRoom(room, state.roomKey);
         }
 
         if (!serverUrl) {
@@ -905,14 +1076,19 @@ facingMode: 'environment', // 'user' or 'environment'
         showStatus(t('mobile.connecting'), '');
         connectBtn.disabled = true;
 
-        // Evita sockets duplicados si se llama dos veces seguidas
-        if (state.socket) {
-            try {
-                if (state.socket.connected) return;
-                state.socket.connect();
+        // Evita sockets duplicados si se llama dos veces seguidas. Si la IP
+        // cambió (otro QR u otra red), se destruye el socket viejo: antes se
+        // reutilizaba y el teléfono se quedaba "Conectando…" a la IP anterior.
+        if (state.socket && state.socketUrl === serverUrl) {
+            if (state.socket.connected) {
+                if (state.roomId) joinRoom();
+                else showStatus(t('native.searchingRoom'), '');
                 return;
-            } catch (e) {}
+            }
+            try { state.socket.connect(); } catch (e) { resetSocket(); }
+            return;
         }
+        if (state.socket) resetSocket();
 
         // 'native' le dice al servidor que es la app: si hay una sala activa se la
         // manda con 'auto-join' para entrar sola, sin escanear el QR.
@@ -924,13 +1100,14 @@ facingMode: 'environment', // 'user' or 'environment'
             reconnectionDelay: LENSVIA.RECONNECT.BASE_DELAY,
             reconnectionDelayMax: LENSVIA.RECONNECT.MAX_DELAY
         });
+        state.socketUrl = serverUrl;
 
         // Aviso (sin patada): si tras 12s no conectó, avisa pero SIGUE
         // reintentando solo mientras la página siga abierta.
         if (state.connectTimer) clearTimeout(state.connectTimer);
         state.connectTimer = setTimeout(() => {
             if (!state.socket || state.socket.connected) return;
-            showStatus(t('mobile.connectingIp'), 'error');
+            showConnectError(serverUrl);
             connectBtn.disabled = false;
         }, 12000);
 
@@ -969,7 +1146,8 @@ facingMode: 'environment', // 'user' or 'environment'
         });
 
         state.socket.on('connect_error', () => {
-            showStatus(t('mobile.serverError'), 'error');
+            if (state.mode !== 'scan') return;
+            showConnectError(state.socketUrl || serverUrl);
             connectBtn.disabled = false;
         });
 
