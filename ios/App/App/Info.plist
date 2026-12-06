@@ -67,6 +67,9 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<!-- Interfaz siempre oscura: hora y batería en blanco sobre la isla. -->
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Lensvia usa la camara para transmitir video en HD a tu PC.</string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -871,7 +871,7 @@ body.ui-hidden #stats-overlay {
     min-height: 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-    padding: calc(20px + env(safe-area-inset-top, 0px)) 20px calc(126px + env(safe-area-inset-bottom, 0px));
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 20px calc(126px + env(safe-area-inset-bottom, 0px));
 }
 
 .menu-view {
@@ -1228,7 +1228,7 @@ body.ui-hidden #stats-overlay {
     position: absolute;
     left: 14px;
     right: 14px;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(4px + env(safe-area-inset-bottom, 0px));
     z-index: 30;
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
@@ -1941,7 +1941,7 @@ body.ui-hidden #stats-overlay {
     }
 
     .menu-scroll {
-        padding-top: calc(14px + env(safe-area-inset-top, 0px));
+        padding-top: calc(8px + env(safe-area-inset-top, 0px));
         padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
     }
 
@@ -2534,7 +2534,7 @@ body.qr-open {
 /* Pantallas altas (iPhone Pro Max / Plus): mas aire, sin huecos vacios */
 @media (min-width: 400px) and (min-height: 820px) {
     .menu-scroll {
-        padding-top: calc(30px + env(safe-area-inset-top, 0px));
+        padding-top: calc(12px + env(safe-area-inset-top, 0px));
     }
 
     .home-header {
@@ -2724,7 +2724,9 @@ body.qr-open {
 
 #capture-controls {
     background: none;
-    padding: 0 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    /* Barra bien abajo: el borde inferior queda dentro del área segura, a
+       ~22px del borde en un iPhone con isla (inset 34px). */
+    padding: 0 10px max(6px, calc(env(safe-area-inset-bottom, 0px) - 12px));
     gap: 0;
 }
 
