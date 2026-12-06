@@ -94,6 +94,13 @@ facingMode: 'environment', // 'user' or 'environment'
     const localVideo = $('#local-video');
     const connectionIndicator = $('#connection-indicator');
     const connectionLabel = $('#connection-label');
+    const connMenuBtn = $('#btn-conn-menu');
+    const connMenu = $('#conn-menu');
+    const connMenuState = $('#conn-menu-state');
+    const connMenuHost = $('#conn-menu-host');
+    const connMenuExit = $('#conn-menu-exit');
+    const connMenuDisconnect = $('#conn-menu-disconnect');
+    const connMenuCancel = $('#conn-menu-cancel');
     const batteryLevel = $('#battery-level');
     const resolutionLabel = $('#resolution-label');
     localVideo.addEventListener('resize', updateResolutionLabel);
@@ -250,8 +257,11 @@ facingMode: 'environment', // 'user' or 'environment'
         const helpToggle = $('#connect-help-toggle');
         if (helpToggle) helpToggle.addEventListener('click', () => setConnectHelp(!isConnectHelpOpen()));
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && !$('#qr-overlay')?.classList.contains('hidden')) {
+            if (e.key !== 'Escape') return;
+            if (!$('#qr-overlay')?.classList.contains('hidden')) {
                 closeQrScanner(false);
+            } else if (!connMenu?.classList.contains('hidden')) {
+                closeConnMenu();
             }
         });
         document.addEventListener('visibilitychange', () => {
@@ -310,6 +320,22 @@ facingMode: 'environment', // 'user' or 'environment'
         $('#btn-settings').addEventListener('click', toggleSettings);
         $('#btn-close-settings').addEventListener('click', () => toggleSettings(false));
         $('#btn-disconnect').addEventListener('click', disconnect);
+
+        // Tocar "Conectado" (arriba a la izquierda) abre el cuadro con
+        // Salir / Desconectar, sin tener que entrar en Ajustes.
+        if (connMenuBtn) connMenuBtn.addEventListener('click', openConnMenu);
+        if (connMenuCancel) connMenuCancel.addEventListener('click', closeConnMenu);
+        if (connMenu) connMenu.addEventListener('click', (e) => {
+            if (e.target === connMenu) closeConnMenu();
+        });
+        if (connMenuExit) connMenuExit.addEventListener('click', () => {
+            closeConnMenu();
+            leaveScanMode();
+        });
+        if (connMenuDisconnect) connMenuDisconnect.addEventListener('click', () => {
+            closeConnMenu();
+            disconnect();
+        });
 
         // Liquid-glass UI: tap the camera to hide/reveal controls; tap scrim to close settings
         $('#video-container').addEventListener('click', () => {
@@ -1791,6 +1817,33 @@ facingMode: 'environment', // 'user' or 'environment'
         settingsPanel.classList.toggle('hidden', !show);
         $('#settings-scrim').classList.toggle('hidden', !show);
         $('#btn-settings').classList.toggle('active', show);
+    }
+
+    // Cuadro centrado que aparece al tocar el chip de conexión.
+    function openConnMenu() {
+        if (!connMenu) return;
+        toggleSettings(false);
+        if (connMenuState) {
+            connMenuState.textContent = connectionLabel.textContent || t('conn.connected');
+        }
+        if (connMenuHost) {
+            let host = '';
+            const stored = state.serverUrl || localStorage.getItem('lensvia-server') || '';
+            try { host = new URL(stored).host; } catch (e) { host = String(stored).replace(/^https?:\/\//i, ''); }
+            const room = state.roomId || '';
+            connMenuHost.textContent = [host, room].filter(Boolean).join(' · ') || '—';
+        }
+        connMenu.classList.remove('hidden');
+        document.body.classList.add('conn-menu-open');
+        if (connMenuCancel) {
+            try { connMenuCancel.focus({ preventScroll: true }); } catch (e) { /* noop */ }
+        }
+    }
+
+    function closeConnMenu() {
+        if (!connMenu) return;
+        connMenu.classList.add('hidden');
+        document.body.classList.remove('conn-menu-open');
     }
 
     async function changeResolution(preset) {

@@ -962,6 +962,13 @@
         'native.cameraError': 'Error al acceder a la cámara: {msg}',
         'native.disconnected': 'Desconectado',
 
+        'conn.menuAria': 'Opciones de conexión',
+        'conn.menuTitle': 'Conexión activa',
+        'conn.exit': 'Salir',
+        'conn.exitDesc': 'Volver al menú',
+        'conn.disconnectDesc': 'Cortar la conexión con el PC',
+        'conn.cancel': 'Cancelar',
+
         'menu.subtitle': '¿Qué quieres hacer?',
         'menu.scanTitle': 'Usar cámara para PC',
         'menu.scanDesc': 'Conecta tu iPhone al PC y usa la cámara en vivo',

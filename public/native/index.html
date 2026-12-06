@@ -306,10 +306,11 @@
 
             <!-- Status Overlay -->
             <div id="status-bar">
-                <div class="status-left">
+                <button id="btn-conn-menu" class="status-left" type="button" aria-haspopup="dialog" aria-controls="conn-menu" data-i18n-aria="conn.menuAria" aria-label="Opciones de conexión">
                     <span id="connection-indicator" class="indicator disconnected"></span>
                     <span id="connection-label" data-i18n="conn.disconnected">Desconectado</span>
-                </div>
+                    <span class="status-chevron" aria-hidden="true">⌄</span>
+                </button>
                 <div class="status-right">
                     <span id="battery-icon">🔋</span>
                     <span id="battery-level">--</span>
@@ -480,6 +481,29 @@
                     <button id="btn-disconnect" class="btn-danger" data-i18n="settings.disconnect">Desconectar</button>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Menú de conexión: se abre al tocar "Conectado" en la barra superior -->
+    <div id="conn-menu" class="conn-modal hidden" role="dialog" aria-modal="true" aria-labelledby="conn-menu-title">
+        <div class="conn-modal-card">
+            <div class="conn-modal-status">
+                <span class="indicator connected" aria-hidden="true"></span>
+                <span id="conn-menu-state" data-i18n="conn.connected">Conectado</span>
+            </div>
+            <h2 id="conn-menu-title" class="conn-modal-title" data-i18n="conn.menuTitle">Conexión activa</h2>
+            <p id="conn-menu-host" class="conn-modal-host">---</p>
+            <div class="conn-modal-actions">
+                <button id="conn-menu-exit" class="conn-modal-btn" type="button">
+                    <span class="conn-modal-btn-title" data-i18n="conn.exit">Salir</span>
+                    <span class="conn-modal-btn-sub" data-i18n="conn.exitDesc">Volver al menú</span>
+                </button>
+                <button id="conn-menu-disconnect" class="conn-modal-btn danger" type="button">
+                    <span class="conn-modal-btn-title" data-i18n="settings.disconnect">Desconectar</span>
+                    <span class="conn-modal-btn-sub" data-i18n="conn.disconnectDesc">Cortar la conexión con el PC</span>
+                </button>
+            </div>
+            <button id="conn-menu-cancel" class="conn-modal-cancel" type="button" data-i18n="conn.cancel">Cancelar</button>
         </div>
     </div>
 

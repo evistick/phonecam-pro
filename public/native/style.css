@@ -366,6 +366,32 @@ html, body {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 6px 20px rgba(0, 0, 0, 0.28);
 }
 
+/* El chip "Conectado" abre el menú de conexión: debe recibir toques aunque
+   la barra superior entera deja pasar los gestos a la cámara. */
+button.status-left {
+    font-family: inherit;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.15s ease, background 0.15s ease;
+}
+
+button.status-left:active {
+    transform: scale(0.96);
+}
+
+button.status-left:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.7);
+    outline-offset: 2px;
+}
+
+.status-chevron {
+    font-size: 11px;
+    line-height: 1;
+    opacity: 0.65;
+    margin-left: 1px;
+}
+
 .indicator {
     width: 8px;
     height: 8px;
@@ -396,6 +422,147 @@ html, body {
     font-size: 11px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+}
+
+/* ─── Menú de conexión (centro de pantalla) ─────────── */
+
+.conn-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 95;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(env(safe-area-inset-top, 0px) + 24px) 24px calc(env(safe-area-inset-bottom, 0px) + 24px);
+    background: rgba(0, 0, 0, 0.42);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
+}
+
+.conn-modal.hidden {
+    display: none;
+}
+
+.conn-modal-card {
+    width: min(340px, 88vw);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 22px 20px 16px;
+    border-radius: 26px;
+    background: linear-gradient(180deg, rgba(48, 48, 52, 0.97), rgba(26, 26, 29, 0.98));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 24px 60px rgba(0, 0, 0, 0.55);
+    color: #fff;
+    animation: conn-modal-pop 0.2s ease;
+}
+
+@keyframes conn-modal-pop {
+    from { transform: scale(0.94); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+}
+
+.conn-modal-status {
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 650;
+    color: rgba(255, 255, 255, 0.92);
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.conn-modal-title {
+    margin: 4px 0 0;
+    font-size: 19px;
+    font-weight: 750;
+    letter-spacing: -0.3px;
+    text-align: center;
+}
+
+.conn-modal-host {
+    margin: 0;
+    min-height: 15px;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.58);
+    text-align: center;
+    word-break: break-all;
+}
+
+.conn-modal-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin-top: 8px;
+}
+
+.conn-modal-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    padding: 12px 16px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #fff;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.conn-modal-btn:active {
+    transform: scale(0.98);
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.conn-modal-btn.danger {
+    background: rgba(255, 69, 58, 0.14);
+    border-color: rgba(255, 69, 58, 0.32);
+}
+
+.conn-modal-btn.danger:active {
+    background: rgba(255, 69, 58, 0.22);
+}
+
+.conn-modal-btn-title {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.2px;
+}
+
+.conn-modal-btn.danger .conn-modal-btn-title {
+    color: #ff6b63;
+}
+
+.conn-modal-btn-sub {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.conn-modal-cancel {
+    margin-top: 2px;
+    padding: 11px 8px 5px;
+    background: none;
+    border: none;
+    color: rgba(255, 255, 255, 0.72);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.conn-modal-cancel:active {
+    color: #fff;
 }
 
 /* ─── Stats Overlay ─────────────────────────────────── */
