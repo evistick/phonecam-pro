@@ -536,12 +536,15 @@
 
             <div id="capture-controls">
                 <div class="capture-glass">
-                    <div class="capture-tools-row">
-                        <button id="capture-beauty" class="capture-tool-btn" type="button" aria-pressed="false" data-i18n-aria="capture.beautyToggle" aria-label="Belleza">
-                            <span class="capture-beauty-icon">✨</span>
-                            <span data-i18n="ctrl.beauty">Belleza</span>
+                    <div class="capture-bottom">
+                        <button id="capture-gallery" class="capture-thumb hidden" type="button" data-i18n-aria="capture.previewTitle" aria-label="Vista previa"></button>
+                        <button id="capture-beauty" class="capture-round-btn" type="button" aria-pressed="false" data-i18n-aria="capture.beautyToggle" aria-label="Belleza">
+                            <span class="capture-beauty-icon" aria-hidden="true">✨</span>
                         </button>
-                        <button id="capture-filter-settings" class="capture-tool-round" type="button" data-i18n-aria="filter.title" aria-label="Configurar filtro">
+                        <button id="capture-shutter" class="capture-shutter" type="button" data-i18n-aria="capture.shutterPhoto" aria-label="Tomar foto">
+                            <span class="capture-shutter-inner"></span>
+                        </button>
+                        <button id="capture-filter-settings" class="capture-round-btn" type="button" data-i18n-aria="filter.title" aria-label="Configurar filtro">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M4 7h10M18 7h2M4 17h2M10 17h10"/>
                                 <circle cx="16" cy="7" r="2.2"/>
@@ -550,19 +553,12 @@
                         </button>
                     </div>
 
-                    <div class="capture-hairline" aria-hidden="true"></div>
-
-                    <div class="capture-bottom">
-                        <button id="capture-gallery" class="capture-thumb hidden" type="button" data-i18n-aria="capture.previewTitle" aria-label="Vista previa"></button>
-                        <button id="capture-shutter" class="capture-shutter" type="button" data-i18n-aria="capture.shutterPhoto" aria-label="Tomar foto">
-                            <span class="capture-shutter-inner"></span>
-                        </button>
-                        <button id="capture-flip" class="capture-icon-btn" type="button" data-i18n-aria="capture.flip" data-i18n-title="capture.flip" title="Cambiar cámara">🔄</button>
-                    </div>
-
-                    <div class="capture-mode-switch" role="tablist">
-                        <button id="capture-mode-photo" class="capture-mode-btn active" type="button" data-i18n="capture.photo">Foto</button>
-                        <button id="capture-mode-video" class="capture-mode-btn" type="button" data-i18n="capture.video">Video</button>
+                    <div class="capture-lower-row">
+                        <div class="capture-mode-switch" role="tablist">
+                            <button id="capture-mode-photo" class="capture-mode-btn active" type="button" data-i18n="capture.photo">Foto</button>
+                            <button id="capture-mode-video" class="capture-mode-btn" type="button" data-i18n="capture.video">Video</button>
+                        </div>
+                        <button id="capture-flip" class="capture-icon-btn capture-flip-btn" type="button" data-i18n-aria="capture.flip" data-i18n-title="capture.flip" title="Cambiar cámara">🔄</button>
                     </div>
                 </div>
             </div>

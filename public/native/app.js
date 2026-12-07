@@ -48,6 +48,9 @@ facingMode: 'environment', // 'user' or 'environment'
         lastConnState: 'disconnected',
         autoJoinTimer: null,
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true },
+        // Filtro independiente del modo foto/video. Así se puede mejorar el
+        // look de la cámara sin tocar la belleza que se transmite al PC.
+        captureBeautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true },
 
         // Main menu / screens: 'menu' | 'scan' | 'capture'
         mode: 'menu',
@@ -87,7 +90,7 @@ facingMode: 'environment', // 'user' or 'environment'
     const cameraScreen = $('#camera-screen');
     const captureScreen = $('#capture-screen');
     const captureVideoContainer = $('#capture-video-container');
-    const captureVideo = $('#capture-video');
+    let captureVideo = $('#capture-video');
     const captureCanvas = $('#capture-canvas');
     const connectBtn = $('#connect-btn');
     const connectStatus = $('#connect-status');
@@ -163,6 +166,7 @@ facingMode: 'environment', // 'user' or 'environment'
         // el idioma del sistema.
         initI18n();
         loadBeautyConfig();
+        loadCaptureBeautyConfig();
 
         // Migración por renombre PhoneCam → Lensvia: conserva sala, ID y servidor.
         try {
@@ -1643,6 +1647,41 @@ facingMode: 'environment', // 'user' or 'environment'
         } catch (e) { /* noop */ }
     }
 
+    // ─── Filtro propio de la cámara (fotos y video) ─────────
+    // Deliberadamente separado de BEAUTY_CFG_KEY: retocar el filtro de captura
+    // no cambia la belleza que se envía al PC en el modo sincronización.
+    const CAPTURE_BEAUTY_CFG_KEY = 'lensvia-capture-beauty-config';
+
+    function activeBeautyConfig() {
+        return state.mode === 'capture' ? state.captureBeautyConfig : state.beautyConfig;
+    }
+
+    function loadCaptureBeautyConfig() {
+        try {
+            const raw = localStorage.getItem(CAPTURE_BEAUTY_CFG_KEY);
+            if (!raw) return;
+            const saved = JSON.parse(raw);
+            if (!saved || typeof saved !== 'object') return;
+            const cfg = state.captureBeautyConfig;
+            cfg.smooth = clampBeautyValue(saved.smooth, cfg.smooth);
+            cfg.glow = clampBeautyValue(saved.glow, cfg.glow);
+            cfg.sharp = clampBeautyValue(saved.sharp, cfg.sharp);
+            cfg.faceMode = saved.faceMode === undefined ? cfg.faceMode : !!saved.faceMode;
+        } catch (e) { /* noop */ }
+    }
+
+    function saveCaptureBeautyConfig() {
+        try {
+            const cfg = state.captureBeautyConfig;
+            localStorage.setItem(CAPTURE_BEAUTY_CFG_KEY, JSON.stringify({
+                smooth: cfg.smooth,
+                glow: cfg.glow,
+                sharp: cfg.sharp,
+                faceMode: cfg.faceMode
+            }));
+        } catch (e) { /* noop */ }
+    }
+
     function applyBeautyConfig(cfg) {
         state.beautyConfig = Object.assign({}, state.beautyConfig, cfg);
         saveBeautyConfig();
@@ -1656,9 +1695,22 @@ facingMode: 'environment', // 'user' or 'environment'
         syncFilterSheet();
     }
 
-    // Un slider del filtro: activa la belleza (si hace falta) y aplica en
-    // caliente sobre la cámara de captura.
+    // Un slider del filtro. En la cámara de captura edita su propia config
+    // (independiente de la transmisión al PC); si algún día se abre fuera de
+    // captura, sigue respetando la belleza en vivo.
     function setBeautyParam(key, value) {
+        if (state.mode === 'capture') {
+            const cfg = state.captureBeautyConfig;
+            cfg[key] = value;
+            if (!cfg.on) cfg.on = true;
+            saveCaptureBeautyConfig();
+            updateCaptureBeautyUI();
+            try { LensviaBeauty.configure(cfg); } catch (e) { /* noop */ }
+            queueCaptureBeautySync();
+            syncFilterSheet();
+            return;
+        }
+
         state.beautyConfig[key] = value;
         saveBeautyConfig();
         if (!state.beautyConfig.on) {
@@ -1667,9 +1719,7 @@ facingMode: 'environment', // 'user' or 'environment'
             updateCaptureBeautyUI();
         }
         try { LensviaBeauty.configure(state.beautyConfig); } catch (e) { /* noop */ }
-        if (state.mode === 'capture') {
-            queueCaptureBeautySync();
-        } else if (!state.beautyOn) {
+        if (!state.beautyOn) {
             startBeauty();
         }
         emitBeautyToPC();
@@ -1680,7 +1730,7 @@ facingMode: 'environment', // 'user' or 'environment'
     // ─── Hoja de configuración del filtro ──────────────────
 
     function syncFilterSheet() {
-        const cfg = state.beautyConfig;
+        const cfg = activeBeautyConfig();
         const pairs = [
             ['fs-smooth', 'fs-smooth-val', cfg.smooth],
             ['fs-glow', 'fs-glow-val', cfg.glow],
@@ -1726,7 +1776,7 @@ facingMode: 'environment', // 'user' or 'environment'
             const input = document.getElementById(id);
             if (!input) continue;
             input.addEventListener('input', () => {
-                setBeautyParam(key, clampBeautyValue(input.value, state.beautyConfig[key]));
+                setBeautyParam(key, clampBeautyValue(input.value, activeBeautyConfig()[key]));
             });
         }
     }
@@ -2320,7 +2370,7 @@ facingMode: 'environment', // 'user' or 'environment'
     function updateCaptureBeautyUI() {
         const btn = $('#capture-beauty');
         if (!btn) return;
-        const on = !!state.beautyConfig.on;
+        const on = !!state.captureBeautyConfig.on;
         btn.classList.toggle('active', on);
         btn.classList.toggle('busy', !!state.captureBeautyBusy);
         btn.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -2336,6 +2386,7 @@ facingMode: 'environment', // 'user' or 'environment'
     function leaveCaptureMode() {
         // Cambiar de pantalla primero: así onstop de una grabación en curso
         // sabe que ya no debe abrir la vista previa.
+        closeFilterSheet();
         showScreen('menu');
         setMenuTab('home');
         stopCaptureSession();
@@ -2369,12 +2420,33 @@ facingMode: 'environment', // 'user' or 'environment'
         if (!state.captureRawStream || state.mode !== 'capture') return;
         state.captureBeautyOn = false;
         state.captureStream = state.captureRawStream;
-        if (captureVideo) {
-            captureVideo.srcObject = state.captureStream;
-            captureVideo.classList.toggle('mirrored', state.captureFacing === 'user');
-            const p = captureVideo.play && captureVideo.play();
-            if (p && p.catch) p.catch(() => {});
-        }
+        attachCaptureVideoStream(state.captureStream);
+    }
+
+    // iOS/WKWebView a veces conserva el tamaño del track anterior al cambiar
+    // srcObject (por ejemplo, al apagar Belleza). Ahí la cámara deja de cubrir
+    // toda la pantalla. Recrear el <video> al cambiar de fuente fuerza una
+    // capa nueva con las dimensiones correctas y object-fit: cover.
+    function attachCaptureVideoStream(stream) {
+        if (!captureVideo || !stream) return;
+        const old = captureVideo;
+        const fresh = document.createElement('video');
+        fresh.id = 'capture-video';
+        fresh.autoplay = true;
+        fresh.muted = true;
+        fresh.playsInline = true;
+        fresh.setAttribute('playsinline', '');
+        fresh.setAttribute('webkit-playsinline', '');
+        fresh.className = old.className || '';
+        fresh.classList.toggle('mirrored', state.captureFacing === 'user');
+        fresh.srcObject = stream;
+        old.parentNode.insertBefore(fresh, old);
+        try { old.pause(); } catch (e) { /* noop */ }
+        try { old.srcObject = null; } catch (e) { /* noop */ }
+        old.remove();
+        captureVideo = fresh;
+        const p = captureVideo.play && captureVideo.play();
+        if (p && p.catch) p.catch(() => {});
     }
 
     function stopCaptureBeautyPipeline() {
@@ -2410,7 +2482,7 @@ facingMode: 'environment', // 'user' or 'environment'
             stopCaptureBeautyPipeline();
             return;
         }
-        if (!state.beautyConfig.on) {
+        if (!state.captureBeautyConfig.on) {
             stopCaptureBeautyPipeline();
             useRawCaptureStream();
             return;
@@ -2420,7 +2492,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     async function attachCaptureBeauty(serial) {
         if (state.captureBeautyOn) {
-            try { LensviaBeauty.configure(state.beautyConfig); } catch (e) { /* noop */ }
+            try { LensviaBeauty.configure(state.captureBeautyConfig); } catch (e) { /* noop */ }
             return;
         }
         const raw = state.captureRawStream;
@@ -2429,7 +2501,7 @@ facingMode: 'environment', // 'user' or 'environment'
         state.captureBeautyUnavailable = false;
         try { LensviaBeauty.stop(); } catch (e) { /* noop */ }
 
-        const cfg = state.beautyConfig;
+        const cfg = state.captureBeautyConfig;
         let track = null;
         showCaptureToast(t('capture.beautyStarting'), '');
         try {
@@ -2457,16 +2529,15 @@ facingMode: 'environment', // 'user' or 'environment'
         }
 
         if (state.captureBeautyUnavailable || !track) {
-            state.beautyConfig.on = false;
+            state.captureBeautyConfig.on = false;
             stopCaptureBeautyPipeline();
             useRawCaptureStream();
-            syncBeautyUI();
             updateCaptureBeautyUI();
             showCaptureToast(t('beauty.error'), 'error');
             return;
         }
 
-        if (!state.beautyConfig.on) {
+        if (!state.captureBeautyConfig.on) {
             // El usuario apagó la belleza mientras cargaba el detector.
             stopCaptureBeautyPipeline();
             useRawCaptureStream();
@@ -2475,20 +2546,16 @@ facingMode: 'environment', // 'user' or 'environment'
 
         state.captureBeautyOn = true;
         state.captureStream = new MediaStream([track, ...raw.getAudioTracks()]);
-        if (captureVideo) {
-            captureVideo.srcObject = state.captureStream;
-            captureVideo.classList.toggle('mirrored', state.captureFacing === 'user');
-            try { await captureVideo.play(); } catch (e) { /* noop */ }
-        }
+        attachCaptureVideoStream(state.captureStream);
         updateCaptureBeautyUI();
         if (state.mode === 'capture') showCaptureToast(t('capture.beautyOn'), 'success');
     }
 
     function toggleCaptureBeauty() {
-        state.beautyConfig.on = !state.beautyConfig.on;
-        syncBeautyUI();
+        const cfg = state.captureBeautyConfig;
+        cfg.on = !cfg.on;
         updateCaptureBeautyUI();
-        if (!state.beautyConfig.on) showCaptureToast(t('capture.beautyOff'), '');
+        if (!cfg.on) showCaptureToast(t('capture.beautyOff'), '');
         queueCaptureBeautySync();
     }
 
@@ -2579,8 +2646,8 @@ facingMode: 'environment', // 'user' or 'environment'
         startCaptureRenderLoop();
         updateCaptureUI();
 
-        // Si la belleza estaba activada, se aplica también aquí (fotos y video).
-        if (state.beautyConfig.on) {
+        // Si la belleza de captura estaba activada, se aplica también aquí.
+        if (state.captureBeautyConfig.on) {
             await queueCaptureBeautySync();
         }
 
@@ -3932,8 +3999,7 @@ facingMode: 'environment', // 'user' or 'environment'
             // attachCaptureBeauty() comprueba esta marca al terminar de cargar
             // y deja la cámara cruda con el aviso correspondiente.
             state.captureBeautyUnavailable = true;
-            state.beautyConfig.on = false;
-            syncBeautyUI();
+            state.captureBeautyConfig.on = false;
             updateCaptureBeautyUI();
             return;
         }

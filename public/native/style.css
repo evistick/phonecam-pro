@@ -1605,6 +1605,11 @@ body.ui-hidden #stats-overlay {
 }
 
 #capture-video {
+    /* Absoluto + inset 0: la cámara siempre cubre el contenedor, incluso si
+       WKWebView conserva el tamaño del stream anterior al cambiar de fuente. */
+    position: absolute;
+    inset: 0;
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -1680,48 +1685,6 @@ body.ui-hidden #stats-overlay {
     align-items: center;
     gap: 8px;
     pointer-events: none;
-}
-
-/* Beauty mode toggle (baked into photos and videos) */
-
-.capture-beauty-btn {
-    pointer-events: auto;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 14px;
-    border-radius: 999px;
-    color: #fff;
-    font-family: var(--font);
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.08));
-    -webkit-backdrop-filter: blur(28px) saturate(190%);
-    backdrop-filter: blur(28px) saturate(190%);
-    border: 1px solid var(--glass-edge);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 8px 25px rgba(0, 0, 0, 0.35);
-    cursor: pointer;
-    transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
-}
-
-.capture-beauty-btn:active {
-    transform: scale(0.94);
-}
-
-.capture-beauty-btn.active {
-    background: linear-gradient(135deg, #ff375f, #bf5af2);
-    border-color: transparent;
-    box-shadow: 0 8px 30px rgba(255, 55, 95, 0.5);
-}
-
-.capture-beauty-btn.busy {
-    animation: beauty-pulse 1s ease-in-out infinite;
-}
-
-.capture-beauty-icon {
-    font-size: 14px;
-    line-height: 1;
 }
 
 @keyframes beauty-pulse {
@@ -1888,30 +1851,22 @@ body.ui-hidden #stats-overlay {
 }
 
 .capture-bottom {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    position: relative;
+    display: flex;
     align-items: center;
-    min-height: 78px;
-    padding: 0 6px;
+    justify-content: center;
+    gap: 22px;
+    min-height: 80px;
+    padding: 0 4px;
 }
 
-/* Columnas fijas: el disparador queda centrado aunque la miniatura esté oculta. */
+/* La miniatura no desplaza al disparador: vive en la esquina izquierda. */
 .capture-thumb {
-    grid-column: 1;
-    justify-self: start;
-}
-
-.capture-shutter {
-    grid-column: 2;
-    justify-self: center;
-}
-
-.capture-icon-btn {
-    grid-column: 3;
-    justify-self: end;
-}
-
-.capture-thumb {
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 2;
     width: 52px;
     height: 52px;
     padding: 0;
@@ -1926,6 +1881,37 @@ body.ui-hidden #stats-overlay {
     color: #fff;
     font-size: 18px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+}
+
+.capture-shutter {
+    flex: 0 0 auto;
+}
+
+/* Fila inferior: Foto/Video centrado y el botón de voltear abajo a la derecha. */
+.capture-lower-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+}
+
+.capture-lower-row .capture-mode-switch {
+    margin: 0 auto;
+}
+
+.capture-icon-btn.capture-flip-btn {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+}
+
+.capture-icon-btn.capture-flip-btn:active {
+    transform: translateY(-50%) scale(0.9);
 }
 
 .capture-thumb img {
@@ -3059,69 +3045,48 @@ body.qr-open {
         0 20px 50px rgba(0, 0, 0, 0.45);
 }
 
-.capture-hairline {
-    height: 1px;
-    border-radius: 1px;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42) 20%, rgba(255, 255, 255, 0.42) 80%, transparent);
-    opacity: 0.8;
-}
-
-.capture-tools-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-}
-
-.capture-tool-btn {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 9px 16px;
-    border-radius: 999px;
-    color: #fff;
-    font-family: var(--font);
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1;
-    background: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
-    cursor: pointer;
-    transition: background 0.2s ease, border-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
-}
-
-.capture-tool-btn:active { transform: scale(0.95); }
-
-.capture-tool-btn.active {
-    background: linear-gradient(135deg, #ff375f, #bf5af2);
-    border-color: transparent;
-    box-shadow: 0 8px 26px rgba(255, 55, 95, 0.45);
-}
-
-.capture-tool-btn.busy { animation: beauty-pulse 1s ease-in-out infinite; }
-
-.capture-tool-round {
+/* Botones redondos de la fila del disparador: Belleza y Configuración. */
+.capture-round-btn {
     display: grid;
     place-items: center;
-    width: 44px;
-    height: 44px;
+    flex: 0 0 auto;
+    width: 54px;
+    height: 54px;
     border-radius: 50%;
     color: #fff;
-    background: rgba(255, 255, 255, 0.12);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    -webkit-backdrop-filter: blur(18px);
-    backdrop-filter: blur(18px);
+    background: rgba(255, 255, 255, 0.13);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+    backdrop-filter: blur(18px) saturate(180%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px rgba(0, 0, 0, 0.28);
     cursor: pointer;
-    transition: transform 0.15s ease, background 0.2s ease;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.15s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
 
-.capture-tool-round svg { width: 22px; height: 22px; }
+.capture-round-btn:active {
+    transform: scale(0.92);
+    background: rgba(255, 255, 255, 0.24);
+}
 
-.capture-tool-round:active {
-    transform: scale(1.08);
-    background: rgba(255, 255, 255, 0.22);
+.capture-round-btn.active {
+    background: linear-gradient(135deg, #ff375f, #bf5af2);
+    border-color: transparent;
+    box-shadow: 0 8px 26px rgba(255, 55, 95, 0.48);
+}
+
+.capture-round-btn.busy {
+    animation: beauty-pulse 1s ease-in-out infinite;
+}
+
+.capture-round-btn svg {
+    width: 23px;
+    height: 23px;
+}
+
+.capture-round-btn .capture-beauty-icon {
+    font-size: 23px;
+    line-height: 1;
 }
 
 .capture-glass .capture-bottom {
