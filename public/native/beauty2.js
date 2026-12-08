@@ -7,16 +7,18 @@
  * Diferencias clave frente a v1 (canvas 2D + gaussiano):
  *  - Máscara de piel de landmarks (óvalo facial menos ojos/cejas/boca) + score
  *    de piel suave por color (smoothstep), no un umbral binario.
- *  - La máscara se mezcla temporalmente (EMA) entre frames: no parpadea.
- *  - Suavizado con filtro guiado (edge-preserving) a 1/4 de resolución; el
+ *  - La malla se interpola a ritmo de render y la máscara se mezcla
+ *    temporalmente (EMA): no parpadea ni se queda atrás al girar la cara.
+ *  - Suavizado con dos pasadas gaussianas separables a 1/4 de resolución; el
  *    detalle de alta frecuencia se reinyecta a resolución completa
- *    (frequency separation), así se conservan poros y no se "plastifica".
- *  - Ruido de croma eliminado: el croma sale del filtro guiado y solo se
- *    restaura un 12-15 % del original.
+ *    (frequency separation) y se conserva en los bordes de los rasgos
+ *    (nariz, labios, mandíbula) para que el rostro no quede plano.
+ *  - Ruido de croma eliminado: el croma sale del suavizado y solo se
+ *    restaura un 15-45 % del original según el ajuste.
  *  - El brillo se aplica solo a altas luces y dentro de la máscara, con
  *    dithering para evitar bandas.
- *  - La detección corre a ~20 fps y el render a 60; el detector usa el frame
- *    crudo (no el retocado) para no realimentarse.
+ *  - La detección corre a 15-33 fps y el render a 60; el detector usa el
+ *    frame crudo (no el retocado) para no realimentarse.
  *
  * API: start / configure / updateRaw / getTrack / getRawTrack / getStats / stop.
  * Si WebGL2 o el detector no están disponibles, start() devuelve null y la app
@@ -81,6 +83,12 @@
         maskNewTex: null,
         maskTex: [null, null],
         maskFbo: [null, null],
+        maskTmpTex: null,
+        maskTmpFbo: null,
+        maskBlurTex: null,
+        maskBlurFbo: null,
+        maskInit: false,
+        maskEmaT: 0,
         maskCur: 0,
         maskCanvas: null,
         maskCtx: null,
@@ -103,10 +111,13 @@
         detCtx: null,
         detTs: 0,
         lastDet: 0,
-        detectInterval: 48,
+        detectInterval: 33,
         detMs: 0,
         lm: null,
+        lmTarget: null,
         lmHit: 0,
+        lmStepT: 0,
+        lastMaskBuild: 0,
         maskDirty: true,
         faceSeen: false,
 
@@ -186,22 +197,12 @@
     const FS_MASK = FS_HEAD + [
         'uniform sampler2D uNew;',
         'uniform sampler2D uPrev;',
-        'uniform vec2 uTexel;',
         'uniform float uBlend;',
         'void main() {',
-        '  vec2 t = uTexel;',
-        '  float m = texture(uNew, vUv).a * 4.0;',
-        '  m += texture(uNew, vUv + vec2(t.x, 0.0)).a;',
-        '  m += texture(uNew, vUv - vec2(t.x, 0.0)).a;',
-        '  m += texture(uNew, vUv + vec2(0.0, t.y)).a;',
-        '  m += texture(uNew, vUv - vec2(0.0, t.y)).a;',
-        '  m += texture(uNew, vUv + t).a * 0.5;',
-        '  m += texture(uNew, vUv - t).a * 0.5;',
-        '  m += texture(uNew, vUv + vec2(t.x, -t.y)).a * 0.5;',
-        '  m += texture(uNew, vUv + vec2(-t.x, t.y)).a * 0.5;',
-        '  m /= 10.0;',
-        '  float prev = texture(uPrev, vUv).a;',
-        '  outColor = vec4(mix(prev, m, uBlend));',
+        '  float n = texture(uNew, vUv).a;',
+        '  float p = texture(uPrev, vUv).a;',
+        '  float m = mix(p, n, uBlend);',
+        '  outColor = vec4(m, m, m, m);',
         '}'
     ].join('\n');
 
@@ -236,23 +237,35 @@
         '  vec3 q = texture(uSmooth, vUv).rgb;',
         '  vec3 sy = toYCC(s);',
         '  vec3 qy = toYCC(q);',
-        // Piel probable por color: bandas suaves, nunca un corte binario.
-        '  float skinCb = smoothstep(0.27, 0.32, sy.y) * (1.0 - smoothstep(0.48, 0.53, sy.y));',
-        '  float skinCr = smoothstep(0.50, 0.535, sy.z) * (1.0 - smoothstep(0.655, 0.70, sy.z));',
-        '  float skinY = smoothstep(0.05, 0.10, sy.x) * (1.0 - smoothstep(0.90, 0.97, sy.x));',
+        // Piel probable por color: bandas anchas. Un umbral estrecho hacía
+        // que brillos de nariz/frente y sombras se quedaran sin suavizar y
+        // se viera el contorno de la máscara.
+        '  float skinCb = smoothstep(0.24, 0.305, sy.y) * (1.0 - smoothstep(0.56, 0.63, sy.y));',
+        '  float skinCr = smoothstep(0.485, 0.525, sy.z) * (1.0 - smoothstep(0.685, 0.75, sy.z));',
+        '  float skinY = smoothstep(0.02, 0.07, sy.x) * (1.0 - smoothstep(0.97, 1.0, sy.x));',
         '  float skin = skinCb * skinCr * skinY;',
+        // Los brillos especulares son casi neutros: siguen siendo piel.
+        '  skin = max(skin, smoothstep(0.82, 0.96, sy.x) * 0.85);',
         '  float mask = texture(uMask, vUv).a;',
-        // El suelo de 0.22 evita excluir pieles muy oscuras o muy claras.
-        '  float m = clamp(mask * (0.22 + 0.78 * skin), 0.0, 1.0);',
-        '  float keep = mix(1.0, 0.08, uSmoothK);',
+        // Suelo moderado: dentro del rostro el suavizado es uniforme; el color
+        // solo recorta pelo/fondo en el borde. Antes era 0.62 y difuminaba el
+        // pelo del contorno, que se leía como "máscara".
+        '  float m = clamp(mask * mix(0.45, 1.0, skin), 0.0, 1.0);',
+        // Preservación de estructura: la nariz, la línea de los labios y la
+        // mandíbula son bordes de luminancia. Ahí se devuelve el detalle para
+        // que el rostro no quede plano ("efecto plástico").
+        '  float edgeK = smoothstep(0.010, 0.060, length(vec2(dFdx(qy.x), dFdy(qy.x))));',
+        '  float keepFlat = mix(1.0, 0.34, uSmoothK);',
+        '  float keep = mix(keepFlat, 1.0, edgeK * 0.9);',
         '  float detail = sy.x - qy.x;',
         '  float outY = qy.x + detail * keep;',
         // Nitidez: solo fuera de la piel, para no amplificar el ruido del rostro.
-        '  outY += detail * uSharpK * 0.6 * (1.0 - m);',
-        '  float chromaMix = mix(1.0, 0.10, uSmoothK);',
+        '  outY += detail * uSharpK * 0.35 * (1.0 - m);',
+        '  float chromaFlat = mix(1.0, 0.45, uSmoothK);',
+        '  float chromaMix = mix(chromaFlat, 1.0, edgeK * 0.9);',
         '  vec3 res = toRGB(vec3(outY, mix(qy.yz, sy.yz, chromaMix)));',
-        '  float hi = smoothstep(0.52, 0.94, outY);',
-        '  res += uGlowK * 0.14 * hi * vec3(1.0, 0.985, 0.965);',
+        '  float hi = smoothstep(0.68, 0.98, outY);',
+        '  res += uGlowK * 0.055 * hi * vec3(1.0, 0.995, 0.982);',
         '  res = mix(s, res, m);',
         '  res += (hash(gl_FragCoord.xy) - 0.5) / 255.0;',
         '  outColor = vec4(clamp(res, 0.0, 1.0), 1.0);',
@@ -404,12 +417,21 @@
         Object.values(b.f).forEach(disposeFbo);
         if (b.videoTex) disposeTex(b.videoTex);
         if (b.maskNewTex) disposeTex(b.maskNewTex);
+        if (b.maskTmpTex) disposeTex(b.maskTmpTex);
+        if (b.maskBlurTex) disposeTex(b.maskBlurTex);
         b.maskTex.forEach(disposeTex);
         b.maskFbo.forEach(disposeFbo);
+        if (b.maskTmpFbo) disposeFbo(b.maskTmpFbo);
+        if (b.maskBlurFbo) disposeFbo(b.maskBlurFbo);
         b.t = {}; b.f = {};
         b.videoTex = null; b.maskNewTex = null;
+        b.maskTmpTex = null; b.maskBlurTex = null;
+        b.maskTmpFbo = null; b.maskBlurFbo = null;
         b.maskTex = [null, null];
         b.maskFbo = [null, null];
+        b.maskInit = false;
+        b.maskEmaT = 0;
+        b.lastMaskBuild = 0;
         b.smoothTex = null;
         b.ready = false;
     }
@@ -423,8 +445,8 @@
         b.W = W; b.H = H;
         b.lowW = Math.max(64, Math.round(W / 4));
         b.lowH = Math.max(36, Math.round(H / 4));
-        b.maskW = Math.max(64, Math.round(W / 4));
-        b.maskH = Math.max(36, Math.round(H / 4));
+        b.maskW = Math.max(64, Math.round(W / 2));
+        b.maskH = Math.max(36, Math.round(H / 2));
 
         const gl = b.gl;
         b.videoTex = newTex(W, H, gl.RGBA8, gl.UNSIGNED_BYTE);
@@ -440,9 +462,14 @@
         b.maskNewTex = newTex(b.maskW, b.maskH, gl.RGBA8, gl.UNSIGNED_BYTE);
         b.maskTex[0] = newTex(b.maskW, b.maskH, gl.RGBA8, gl.UNSIGNED_BYTE);
         b.maskTex[1] = newTex(b.maskW, b.maskH, gl.RGBA8, gl.UNSIGNED_BYTE);
+        b.maskTmpTex = newTex(b.maskW, b.maskH, gl.RGBA8, gl.UNSIGNED_BYTE);
+        b.maskBlurTex = newTex(b.maskW, b.maskH, gl.RGBA8, gl.UNSIGNED_BYTE);
         b.maskFbo[0] = newFbo(b.maskTex[0]);
         b.maskFbo[1] = newFbo(b.maskTex[1]);
+        b.maskTmpFbo = newFbo(b.maskTmpTex);
+        b.maskBlurFbo = newFbo(b.maskBlurTex);
         b.maskCur = 0;
+        b.maskInit = false;
         clearFbo(b.maskFbo[0]);
         clearFbo(b.maskFbo[1]);
         b.maskDirty = true;
@@ -557,17 +584,41 @@
         const tgt = raw.map(p => ({ x: p.x, y: p.y }));
         if (!b.lm) {
             b.lm = tgt.map(p => ({ x: p.x, y: p.y }));
-        } else {
-            const p = b.lm;
-            const a = 0.65;
-            for (let i = 0; i < tgt.length; i++) {
-                p[i].x += (tgt[i].x - p[i].x) * a;
-                p[i].y += (tgt[i].y - p[i].y) * a;
-            }
+            b.lmStepT = 0;
         }
+        b.lmTarget = tgt;
         b.lmHit = performance.now();
         b.faceSeen = true;
         b.maskDirty = true;
+    }
+
+    // La detección corre a ~15-30 fps; el render a 60. Sin esto la máscara
+    // avanzaba a saltos y se quedaba atrás al mover la cabeza (esquinas,
+    // nariz y labios "no detectados"). Se interpola a ritmo de render.
+    function advanceLms(now) {
+        if (!b.lm || !b.lmTarget || b.lm.length !== b.lmTarget.length) return;
+        const prev = b.lmStepT || now;
+        const dt = Math.min(64, Math.max(6, now - prev));
+        b.lmStepT = now;
+        const a = 1 - Math.exp(-dt / 26);
+        const p = b.lm;
+        const t = b.lmTarget;
+        let moved = 0;
+        for (let i = 0; i < t.length; i++) {
+            const dx = t[i].x - p[i].x;
+            const dy = t[i].y - p[i].y;
+            const d = Math.abs(dx) + Math.abs(dy);
+            if (d > moved) moved = d;
+            p[i].x += dx * a;
+            p[i].y += dy * a;
+        }
+        if (moved > 0.0008) b.maskDirty = true;
+    }
+
+    function resetMask() {
+        if (b.maskFbo[0]) clearFbo(b.maskFbo[0]);
+        if (b.maskFbo[1]) clearFbo(b.maskFbo[1]);
+        b.maskInit = false;
     }
 
     function hullOf(idxs, mw, mh) {
@@ -588,12 +639,14 @@
         if (!b.lm) { b.maskDirty = false; return; }
 
         ctx.fillStyle = '#fff';
-        tracePoly(ctx, expandPoly(hullOf(FACE_OVAL_RING, w, h), 1.03));
+        tracePoly(ctx, expandPoly(hullOf(FACE_OVAL_RING, w, h), 1.05));
 
-        // Excluir cejas, ojos y boca; la nariz se queda (es piel).
+        // Excluir cejas, ojos y boca; la nariz se queda (es piel). La
+        // expansión es pequeña para no abrir un cerco sin suavizar alrededor
+        // de los labios/ojos, que se veía como "máscara".
         ctx.globalCompositeOperation = 'destination-out';
         for (const ring of [RING_LEFT_BROW, RING_RIGHT_BROW, RING_LEFT_EYE, RING_RIGHT_EYE, RING_MOUTH]) {
-            tracePoly(ctx, expandPoly(hullOf(ring, w, h), 1.12));
+            tracePoly(ctx, expandPoly(hullOf(ring, w, h), 1.07));
         }
         ctx.globalCompositeOperation = 'source-over';
         b.maskDirty = false;
@@ -607,18 +660,28 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, b.maskCanvas);
     }
 
-    function maskPass() {
+    // El borde se difumina a media resolución (barato) solo cuando la malla
+    // cambia; la mezcla temporal corre cada frame para que el contorno se
+    // mueva suave y no se note el escalón de la detección.
+    function blurMask() {
+        gaussPass(b.maskNewTex, b.maskTmpFbo, b.maskW, b.maskH, 1, 0, 2.2);
+        gaussPass(b.maskTmpTex, b.maskBlurFbo, b.maskW, b.maskH, 0, 1, 2.2);
+    }
+
+    function blendMask(now) {
         const gl = b.gl;
         const next = 1 - b.maskCur;
         const pr = use(b.programs.mask);
         target(b.maskFbo[next], b.maskW, b.maskH);
-        bindTex(0, b.maskNewTex);
+        bindTex(0, b.maskBlurTex);
         bindTex(1, b.maskTex[b.maskCur]);
         gl.uniform1i(loc(pr, 'uNew'), 0);
         gl.uniform1i(loc(pr, 'uPrev'), 1);
-        gl.uniform2f(loc(pr, 'uTexel'), 1 / b.maskW, 1 / b.maskH);
-        gl.uniform1f(loc(pr, 'uBlend'), 0.38);
+        const dt = Math.min(64, Math.max(6, now - (b.maskEmaT || now)));
+        b.maskEmaT = now;
+        gl.uniform1f(loc(pr, 'uBlend'), b.maskInit ? 1 - Math.exp(-dt / 45) : 1.0);
         drawQuad();
+        b.maskInit = true;
         b.maskCur = next;
     }
 
@@ -654,9 +717,9 @@
 
         // Dos pasadas separables: gaussiana ancha sin coste alto. El detalle
         // fino (poros/ruido) desaparece; la estructura grande se conserva.
-        const scale = 1.0 + smoothK * 1.7;
+        const scale = 1.0 + smoothK * 1.1;
         smoothPair(b.t.P, b.f.Q, b.f.tmp, lw, lh, scale);
-        smoothPair(b.t.Q, b.f.S, b.f.tmp, lw, lh, scale * 1.2);
+        smoothPair(b.t.Q, b.f.S, b.f.tmp, lw, lh, scale * 1.15);
         b.smoothTex = b.t.S;
     }
 
@@ -694,10 +757,12 @@
             const arr = (res && res.faceLandmarks) || [];
             if (arr.length) {
                 setTargetLms(arr[0]);
-            } else if (performance.now() - b.lmHit > 400) {
+            } else if (performance.now() - b.lmHit > 280) {
                 b.lm = null;
+                b.lmTarget = null;
                 b.faceSeen = false;
                 b.maskDirty = true;
+                resetMask();
             }
             b.detFails = 0;
         } catch (e) {
@@ -715,9 +780,10 @@
 
         const dt = performance.now() - t0;
         b.detMs = b.detMs ? b.detMs * 0.9 + dt * 0.1 : dt;
-        // Adaptativo: si la inferencia es cara, bajamos la frecuencia.
-        if (b.detMs > 9) b.detectInterval = Math.min(120, b.detectInterval + 8);
-        else if (b.detMs < 4) b.detectInterval = Math.max(42, b.detectInterval - 4);
+        // Adaptativo realista: MediaPipe suele tardar 10-25 ms. Con umbrales
+        // de 9 ms la detección caía a 8 fps y la máscara iba con retraso.
+        if (b.detMs > 26) b.detectInterval = Math.min(66, b.detectInterval + 5);
+        else if (b.detMs < 15) b.detectInterval = Math.max(30, b.detectInterval - 3);
     }
 
     function updateFps(now) {
@@ -745,27 +811,33 @@
         if (!b.ready) return;
 
         detect(t);
-
-        if (b.maskDirty) {
-            buildMaskCanvas();
-            uploadMask();
-        }
-
+        advanceLms(t);
         uploadVideo();
 
         const smoothK = Math.max(0, Math.min(1, b.params.smooth / 100));
         const glowK = Math.max(0, Math.min(1, b.params.glow / 100));
         const sharpK = Math.max(0, Math.min(1, b.params.sharp / 100));
         const hasEffect = smoothK > 0 || glowK > 0 || sharpK > 0;
+        const active = hasEffect && b.faceSeen && b.lm;
 
-        if (!hasEffect || !b.faceSeen || !b.lm) {
+        if (!active) {
+            if (b.maskInit) resetMask();
             passThrough();
             updateFps(t);
             return;
         }
 
         if (smoothK > 0) renderSmooth(smoothK);
-        maskPass();
+
+        // Reconstruir la máscara a ~30 fps (la malla se interpola cada frame)
+        // y mezclarla temporalmente siempre: contorno suave y sin costura.
+        if (b.maskDirty && t - b.lastMaskBuild >= 26) {
+            b.lastMaskBuild = t;
+            buildMaskCanvas();
+            uploadMask();
+            blurMask();
+        }
+        blendMask(t);
         renderFinal(smoothK, glowK, sharpK);
         updateFps(t);
     }
@@ -808,8 +880,12 @@
 
             b.ready = false;
             b.lm = null;
+            b.lmTarget = null;
+            b.lmStepT = 0;
             b.faceSeen = false;
             b.maskDirty = true;
+            b.lastMaskBuild = 0;
+            b.maskEmaT = 0;
             b.lastDet = 0;
             b.detTs = 0;
 
@@ -875,8 +951,10 @@
             }
             b.srcObject = null;
             b.lm = null;
+            b.lmTarget = null;
             b.faceSeen = false;
             b.maskDirty = true;
+            resetMask();
             // El landmarker se conserva para que el siguiente arranque no
             // espere a MediaPipe otra vez.
             return b.rawTrack;

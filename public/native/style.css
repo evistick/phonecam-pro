@@ -1692,6 +1692,23 @@ body.ui-hidden #stats-overlay {
     50% { opacity: 0.45; }
 }
 
+.capture-quality-badge {
+    padding: 6px 10px;
+    border-radius: 999px;
+    color: rgba(255, 255, 255, 0.92);
+    font-family: var(--font);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    background: rgba(0, 0, 0, 0.34);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+}
+
 .capture-rec-badge {
     display: flex;
     align-items: center;

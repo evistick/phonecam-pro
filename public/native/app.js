@@ -50,7 +50,7 @@ facingMode: 'environment', // 'user' or 'environment'
         beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true },
         // Filtro independiente del modo foto/video. Así se puede mejorar el
         // look de la cámara sin tocar la belleza que se transmite al PC.
-        captureBeautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true },
+        captureBeautyConfig: { on: false, smooth: 55, glow: 25, sharp: 0, faceMode: true },
         // Motor de belleza activo en captura: 'v2' (WebGL2) o 'v1' (fallback).
         captureBeautyEngine: null,
 
@@ -1664,6 +1664,13 @@ facingMode: 'environment', // 'user' or 'environment'
             if (!raw) return;
             const saved = JSON.parse(raw);
             if (!saved || typeof saved !== 'object') return;
+            // Migración: los valores 85/62/45 eran los antiguos por defecto y
+            // se veían artificiales (efecto "máscara"). Si nadie los cambió,
+            // se pasa al look nuevo sin tocar los ajustes personalizados.
+            if (saved.smooth === 85 && saved.glow === 62 && saved.sharp === 45) {
+                localStorage.removeItem(CAPTURE_BEAUTY_CFG_KEY);
+                return;
+            }
             const cfg = state.captureBeautyConfig;
             cfg.smooth = clampBeautyValue(saved.smooth, cfg.smooth);
             cfg.glow = clampBeautyValue(saved.glow, cfg.glow);
@@ -2344,8 +2351,43 @@ facingMode: 'environment', // 'user' or 'environment'
 
     function setCaptureMode(mode) {
         if (state.captureRecording) return;
-        state.captureMode = mode === 'video' ? 'video' : 'photo';
+        const next = mode === 'video' ? 'video' : 'photo';
+        if (next === state.captureMode) return;
+        state.captureMode = next;
         updateCaptureUI();
+        if (state.mode === 'capture') applyCaptureModeProfile().catch(() => {});
+    }
+
+    // La cámara se abre a 60 fps en vídeo y 30 en foto. Al cambiar de modo se
+    // intenta primero aplicar la restricción en caliente; si iOS la ignora,
+    // se reabre la cámara con el perfil correcto (1080p60 en vídeo).
+    async function applyCaptureModeProfile() {
+        const wantVideo = state.captureMode === 'video';
+        const targetFps = wantVideo ? 60 : 30;
+        const track = state.captureRawStream
+            ? state.captureRawStream.getVideoTracks()[0]
+            : null;
+        if (!track) return;
+        const settings = track.getSettings ? track.getSettings() : {};
+        const current = Number(settings.frameRate) || 0;
+        if ((wantVideo && current >= 50) || (!wantVideo && current > 0 && current <= 32)) return;
+        try {
+            await Promise.race([
+                track.applyConstraints({
+                    frameRate: wantVideo ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 }
+                }),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('constraints timeout')), 500))
+            ]);
+            const applied = track.getSettings ? track.getSettings() : {};
+            const fps = Number(applied.frameRate) || 0;
+            if (Math.abs(fps - targetFps) <= 6) {
+                updateCaptureUI();
+                return;
+            }
+        } catch (e) { /* reabrir abajo */ }
+        if (state.mode === 'capture' && !state.captureRecording) {
+            await startCaptureCamera();
+        }
     }
 
     function updateCaptureUI() {
@@ -2366,7 +2408,36 @@ facingMode: 'environment', // 'user' or 'environment'
         if (photoBtn) photoBtn.classList.toggle('active', !isVideo);
         if (videoBtn) videoBtn.classList.toggle('active', isVideo);
         if (captureVideo) captureVideo.classList.toggle('mirrored', state.captureFacing === 'user');
+        syncCaptureQualityBadge();
         updateCaptureBeautyUI();
+    }
+
+    // Muestra la resolución/fps reales del track de cámara. En modo vídeo debe
+    // leerse 1080p · 60 fps (o lo que el dispositivo entregue de verdad).
+    function syncCaptureQualityBadge() {
+        const el = $('#capture-quality');
+        if (!el) return;
+        const stream = state.captureRawStream;
+        const track = stream ? stream.getVideoTracks()[0] : null;
+        if (!track) {
+            el.textContent = '';
+            el.classList.add('hidden');
+            return;
+        }
+        const s = track.getSettings ? track.getSettings() : {};
+        const w = Number(s.width) || 0;
+        const h = Number(s.height) || 0;
+        const fps = Math.round(Number(s.frameRate) || 0);
+        if (!w || !h) {
+            el.textContent = '';
+            el.classList.add('hidden');
+            return;
+        }
+        const short = Math.min(w, h);
+        const label = short >= 2000 ? '4K' : short >= 1000 ? '1080p' : short >= 700 ? '720p' : `${short}p`;
+        const mode = state.captureMode === 'video' ? (fps ? `${label} · ${fps} fps` : label) : label;
+        el.textContent = mode;
+        el.classList.remove('hidden');
     }
 
     function updateCaptureBeautyUI() {
@@ -2639,11 +2710,14 @@ facingMode: 'environment', // 'user' or 'environment'
         showCaptureToast(t('capture.starting'), '');
 
         let stream = null;
+        const wantVideo = state.captureMode === 'video';
         const baseVideo = {
             facingMode: state.captureFacing,
             width: { ideal: 1920 },
             height: { ideal: 1080 },
-            frameRate: { ideal: 30, max: 60 }
+            frameRate: wantVideo
+                ? { ideal: 60, max: 60 }
+                : { ideal: 30, max: 30 }
         };
         try {
             stream = await navigator.mediaDevices.getUserMedia({
@@ -2661,7 +2735,7 @@ facingMode: 'environment', // 'user' or 'environment'
                         facingMode: state.captureFacing,
                         width: { ideal: 1280 },
                         height: { ideal: 720 },
-                        frameRate: { ideal: 30 }
+                        frameRate: wantVideo ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 }
                     }
                 });
             } catch (e2) {
@@ -2932,7 +3006,10 @@ facingMode: 'environment', // 'user' or 'environment'
         let last = 0;
         const step = (ts) => {
             if (state.mode !== 'capture' || !state.captureStream) return;
-            if (!last || ts - last >= 1000 / 30) {
+            // En vídeo el lienzo de grabación se actualiza a 60 fps (1080p60);
+            // en foto basta con 30 para la vista previa/recorte.
+            const targetFps = state.captureMode === 'video' ? 60 : 30;
+            if (!last || ts - last >= 1000 / targetFps - 1) {
                 last = ts;
                 renderCaptureFrame();
             }
@@ -3137,12 +3214,18 @@ facingMode: 'environment', // 'user' or 'environment'
 
         const mime = pickRecorderMime();
         const recorderOptions = mime ? { mimeType: mime } : {};
+        // 1080p60 necesita bitrate real; el valor por defecto de WKWebView
+        // deja el vídeo blando y con artefactos de bloque.
+        if (state.captureMode === 'video') {
+            const px = Math.max(1, captureCanvas.width * captureCanvas.height);
+            recorderOptions.videoBitsPerSecond = Math.min(24000000, Math.max(6000000, Math.round(px * 6)));
+        }
         let canvasStream = null;
         let recordStream = null;
         let recorder = null;
 
         try {
-            canvasStream = captureCanvas.captureStream(30);
+            canvasStream = captureCanvas.captureStream(state.captureMode === 'video' ? 60 : 30);
             const audioTracks = state.captureStream.getAudioTracks();
             recordStream = new MediaStream([
                 ...canvasStream.getVideoTracks(),
@@ -3152,7 +3235,7 @@ facingMode: 'environment', // 'user' or 'environment'
         } catch (e) {
             console.warn('Recorder with audio failed, trying video only:', e);
             try {
-                canvasStream = canvasStream || captureCanvas.captureStream(30);
+                canvasStream = canvasStream || captureCanvas.captureStream(state.captureMode === 'video' ? 60 : 30);
                 const videoOnly = new MediaStream([canvasStream.getVideoTracks()[0]]);
                 try {
                     recorder = new MediaRecorder(videoOnly, recorderOptions);
