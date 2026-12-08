@@ -51,6 +51,8 @@ facingMode: 'environment', // 'user' or 'environment'
         // Filtro independiente del modo foto/video. Así se puede mejorar el
         // look de la cámara sin tocar la belleza que se transmite al PC.
         captureBeautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true },
+        // Motor de belleza activo en captura: 'v2' (WebGL2) o 'v1' (fallback).
+        captureBeautyEngine: null,
 
         // Main menu / screens: 'menu' | 'scan' | 'capture'
         mode: 'menu',
@@ -1705,7 +1707,7 @@ facingMode: 'environment', // 'user' or 'environment'
             if (!cfg.on) cfg.on = true;
             saveCaptureBeautyConfig();
             updateCaptureBeautyUI();
-            try { LensviaBeauty.configure(cfg); } catch (e) { /* noop */ }
+            configureCaptureBeautyEngines(cfg);
             queueCaptureBeautySync();
             syncFilterSheet();
             return;
@@ -2449,10 +2451,30 @@ facingMode: 'environment', // 'user' or 'environment'
         if (p && p.catch) p.catch(() => {});
     }
 
-    function stopCaptureBeautyPipeline() {
-        if (state.captureBeautyOn || state.captureBeautyBusy) {
+    // v2 es el motor WebGL2 (filtro guiado). Si el dispositivo no lo soporta,
+    // se usa v1 (canvas 2D) como red de seguridad. La transmisión al PC tiene
+    // su propio ciclo y no se detiene desde aquí.
+    function stopCaptureBeautyEngines() {
+        if (state.captureBeautyEngine === 'v2') {
+            try { window.LensviaBeauty2 && LensviaBeauty2.stop(); } catch (e) { /* noop */ }
+        } else if (state.captureBeautyEngine === 'v1') {
             try { LensviaBeauty.stop(); } catch (e) { /* noop */ }
         }
+        state.captureBeautyEngine = null;
+    }
+
+    function configureCaptureBeautyEngines(cfg) {
+        try { window.LensviaBeauty2 && LensviaBeauty2.configure(cfg); } catch (e) { /* noop */ }
+        // v1 es un singleton compartido con la transmisión al PC: solo se
+        // configura cuando es el motor de captura activo. Así el modo PC
+        // conserva siempre sus propios ajustes.
+        if (state.captureBeautyEngine === 'v1') {
+            try { LensviaBeauty.configure(cfg); } catch (e) { /* noop */ }
+        }
+    }
+
+    function stopCaptureBeautyPipeline() {
+        stopCaptureBeautyEngines();
         state.captureBeautyOn = false;
         state.captureBeautyUnavailable = false;
     }
@@ -2492,32 +2514,49 @@ facingMode: 'environment', // 'user' or 'environment'
 
     async function attachCaptureBeauty(serial) {
         if (state.captureBeautyOn) {
-            try { LensviaBeauty.configure(state.captureBeautyConfig); } catch (e) { /* noop */ }
+            configureCaptureBeautyEngines(state.captureBeautyConfig);
             return;
         }
         const raw = state.captureRawStream;
         if (!raw) return;
 
         state.captureBeautyUnavailable = false;
-        try { LensviaBeauty.stop(); } catch (e) { /* noop */ }
+        stopCaptureBeautyEngines();
 
         const cfg = state.captureBeautyConfig;
+        const opts = {
+            rawStream: raw,
+            fps: 60,
+            maxWidth: 1920,
+            vendorBase: 'vendor/mediapipe/',
+            smooth: cfg.smooth,
+            glow: cfg.glow,
+            sharp: cfg.sharp,
+            faceMode: cfg.faceMode
+        };
         let track = null;
+        let engine = null;
         showCaptureToast(t('capture.beautyStarting'), '');
-        try {
-            track = await LensviaBeauty.start({
-                rawStream: raw,
-                fps: 30,
-                vendorBase: 'vendor/mediapipe/',
-                smooth: cfg.smooth,
-                glow: cfg.glow,
-                sharp: cfg.sharp,
-                faceMode: cfg.faceMode
-            });
-        } catch (e) {
-            console.warn('Capture beauty start failed:', e);
-            track = null;
+        if (window.LensviaBeauty2) {
+            try {
+                track = await LensviaBeauty2.start(opts);
+                if (track) engine = 'v2';
+            } catch (e) {
+                console.warn('Capture beauty v2 failed:', e);
+                track = null;
+            }
         }
+        // Red de seguridad: si WebGL2 no está disponible, motor anterior.
+        if (!track && !state.captureBeautyUnavailable && window.LensviaBeauty) {
+            try {
+                track = await LensviaBeauty.start(opts);
+                if (track) engine = 'v1';
+            } catch (e) {
+                console.warn('Capture beauty start failed:', e);
+                track = null;
+            }
+        }
+        state.captureBeautyEngine = engine;
 
         const stale = serial !== state.captureStartToken
             || state.mode !== 'capture'
