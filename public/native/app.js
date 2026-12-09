@@ -3247,6 +3247,10 @@ facingMode: 'environment', // 'user' or 'environment'
         if (!chunks.length && fromTimeout) {
             state.captureRecording = false;
             state.captureRecordingLock = null;
+            if (state.captureStopTimer) {
+                clearTimeout(state.captureStopTimer);
+                state.captureStopTimer = null;
+            }
             stopCaptureRecordTimer();
             updateCaptureUI();
             if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
@@ -3286,11 +3290,9 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     function startCaptureRecording() {
-        if (state.captureRecording) return;
-        if (state.captureStopTimer) {
-            clearTimeout(state.captureStopTimer);
-            state.captureStopTimer = null;
-        }
+        // No iniciar otra grabación mientras la anterior termina de volcar el
+        // último bloque (el temporizador de parada sigue activo).
+        if (state.captureRecording || state.captureStopTimer) return;
         if (!state.captureStream || !captureVideo || !captureVideo.videoWidth) {
             showCaptureToast(t('capture.videoError'), 'error');
             return;
@@ -3359,6 +3361,10 @@ facingMode: 'environment', // 'user' or 'environment'
             state.captureRecording = false;
             state.captureRecordingLock = null;
             state.captureRecorder = null;
+            if (state.captureStopTimer) {
+                clearTimeout(state.captureStopTimer);
+                state.captureStopTimer = null;
+            }
             stopCaptureRecordTimer();
             updateCaptureUI();
             showCaptureToast(t('capture.videoError'), 'error');
