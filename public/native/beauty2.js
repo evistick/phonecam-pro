@@ -9,12 +9,15 @@
  *    de piel suave por color (smoothstep), no un umbral binario.
  *  - La malla se interpola a ritmo de render y la máscara se mezcla
  *    temporalmente (EMA): no parpadea ni se queda atrás al girar la cara.
- *  - Suavizado con dos pasadas gaussianas separables a 1/4 de resolución; el
- *    detalle de alta frecuencia se reinyecta a resolución completa
- *    (frequency separation) y se conserva en los bordes de los rasgos
- *    (nariz, labios, mandíbula) para que el rostro no quede plano.
- *  - Ruido de croma eliminado: el croma sale del suavizado y solo se
- *    restaura un 15-45 % del original según el ajuste.
+ *  - Separación en dos bandas a 1/4 de resolución: 'fine' (poros/grano) se
+ *    conserva entre el 27 % y el 100 % y 'mid' (manchas/tono irregular) se
+ *    difumina hasta un 5 % según el ajuste. Los bordes de los rasgos y del
+ *    pelo se detectan sobre el frame original y se restauran para que nada
+ *    quede plano.
+ *  - Ruido de croma eliminado: el croma sale del suavizado y se restaura
+ *    entre un 45 % y el 100 % del original según el ajuste.
+ *  - Los medios tonos de la piel suben ligeramente (como el Smooth de
+ *    TikTok) dentro de la máscara, sin blanquear ni cambiar el tono.
  *  - El brillo se aplica solo a altas luces y dentro de la máscara, con
  *    dithering para evitar bandas.
  *  - La detección corre a 15-33 fps y el render a 60; el detector usa el
@@ -33,7 +36,6 @@
     const RING_RIGHT_BROW = [285, 295, 282, 283, 276, 334, 296, 336];
     const RING_LEFT_EYE = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246];
     const RING_RIGHT_EYE = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398];
-    const RING_MOUTH = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95, 185, 40, 39, 37, 0, 267, 269, 270, 409, 415, 310, 311, 312, 13, 82, 81, 42, 183, 78];
 
     function convexHull(pts) {
         pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -208,6 +210,7 @@
 
     const FS_FINAL = FS_HEAD + [
         'uniform sampler2D uVideo;',
+        'uniform sampler2D uFine;',
         'uniform sampler2D uSmooth;',
         'uniform sampler2D uMask;',
         'uniform float uSmoothK;',
@@ -234,38 +237,50 @@
         '}',
         'void main() {',
         '  vec3 s = texture(uVideo, vUv).rgb;',
-        '  vec3 q = texture(uSmooth, vUv).rgb;',
+        '  vec3 f = texture(uFine, vUv).rgb;',
+        '  vec3 l = texture(uSmooth, vUv).rgb;',
         '  vec3 sy = toYCC(s);',
-        '  vec3 qy = toYCC(q);',
+        '  vec3 fy = toYCC(f);',
+        '  vec3 ly = toYCC(l);',
         // Piel probable por color: bandas anchas. Un umbral estrecho hacía
         // que brillos de nariz/frente y sombras se quedaran sin suavizar y
         // se viera el contorno de la máscara.
-        '  float skinCb = smoothstep(0.24, 0.305, sy.y) * (1.0 - smoothstep(0.56, 0.63, sy.y));',
-        '  float skinCr = smoothstep(0.485, 0.525, sy.z) * (1.0 - smoothstep(0.685, 0.75, sy.z));',
-        '  float skinY = smoothstep(0.02, 0.07, sy.x) * (1.0 - smoothstep(0.97, 1.0, sy.x));',
+        '  float skinCb = smoothstep(0.22, 0.30, sy.y) * (1.0 - smoothstep(0.57, 0.65, sy.y));',
+        '  float skinCr = smoothstep(0.475, 0.52, sy.z) * (1.0 - smoothstep(0.69, 0.76, sy.z));',
+        '  float skinY = smoothstep(0.015, 0.06, sy.x) * (1.0 - smoothstep(0.975, 1.0, sy.x));',
         '  float skin = skinCb * skinCr * skinY;',
         // Los brillos especulares son casi neutros: siguen siendo piel.
         '  skin = max(skin, smoothstep(0.82, 0.96, sy.x) * 0.85);',
         '  float mask = texture(uMask, vUv).a;',
-        // Suelo moderado: dentro del rostro el suavizado es uniforme; el color
-        // solo recorta pelo/fondo en el borde. Antes era 0.62 y difuminaba el
-        // pelo del contorno, que se leía como "máscara".
-        '  float m = clamp(mask * mix(0.45, 1.0, skin), 0.0, 1.0);',
+        // Suelo bajo: el pelo que cae dentro del óvalo (flequillo, patillas)
+        // apenas se toca; la piel real recibe el suavizado completo.
+        '  float m = clamp(mask * mix(0.12, 1.0, skin), 0.0, 1.0);',
         // Preservación de estructura: la nariz, la línea de los labios y la
-        // mandíbula son bordes de luminancia. Ahí se devuelve el detalle para
-        // que el rostro no quede plano ("efecto plástico").
-        '  float edgeK = smoothstep(0.010, 0.060, length(vec2(dFdx(qy.x), dFdy(qy.x))));',
-        '  float keepFlat = mix(1.0, 0.34, uSmoothK);',
-        '  float keep = mix(keepFlat, 1.0, edgeK * 0.9);',
-        '  float detail = sy.x - qy.x;',
-        '  float outY = qy.x + detail * keep;',
+        // mandíbula son bordes de luminancia. Ahí se devuelve el detalle. Se
+        // calcula sobre el frame original: los bordes de la imagen suavizada
+        // son demasiado anchos y no protegían el contorno del pelo.
+        '  float edgeK = smoothstep(0.010, 0.055, length(vec2(dFdx(sy.x), dFdy(sy.x))));',
+        // Separación en dos bandas: 'fine' son poros/grano (se conservan) y
+        // 'mid' son manchas/tono irregular (se difuminan). Esto imita el
+        // suavizado de TikTok: piel uniforme sin perder textura. A 55 el
+        // resultado queda entre el 25 % y el 50 % de TikTok.
+        '  float fine = sy.x - fy.x;',
+        '  float mid = fy.x - ly.x;',
+        '  float keepFine = 1.0 - 0.73 * uSmoothK;',
+        '  float keepMid = max(0.05, 1.0 - 1.55 * uSmoothK);',
+        '  keepFine = mix(keepFine, 1.0, edgeK * 0.5);',
+        '  keepMid = mix(keepMid, 1.0, edgeK * 0.9);',
+        '  float outY = ly.x + mid * keepMid + fine * keepFine;',
+        // TikTok sube ligeramente los medios tonos de la piel. Va dentro de
+        // la máscara para no alterar el fondo y se mezcla con el mismo
+        // difuminado, sin costura en la mandíbula.
+        '  outY += uSmoothK * 0.07 * smoothstep(0.15, 0.75, outY) * m;',
         // Nitidez: solo fuera de la piel, para no amplificar el ruido del rostro.
-        '  outY += detail * uSharpK * 0.35 * (1.0 - m);',
-        '  float chromaFlat = mix(1.0, 0.45, uSmoothK);',
-        '  float chromaMix = mix(chromaFlat, 1.0, edgeK * 0.9);',
-        '  vec3 res = toRGB(vec3(outY, mix(qy.yz, sy.yz, chromaMix)));',
-        '  float hi = smoothstep(0.68, 0.98, outY);',
-        '  res += uGlowK * 0.055 * hi * vec3(1.0, 0.995, 0.982);',
+        '  outY += fine * uSharpK * 0.35 * (1.0 - m);',
+        '  float chromaMix = mix(1.0 - 0.55 * uSmoothK, 1.0, edgeK * 0.85);',
+        '  vec3 res = toRGB(vec3(outY, mix(ly.yz, sy.yz, chromaMix)));',
+        '  float hi = smoothstep(0.70, 0.98, outY);',
+        '  res += uGlowK * 0.02 * hi * vec3(1.0, 0.998, 0.99);',
         '  res = mix(s, res, m);',
         '  res += (hash(gl_FragCoord.xy) - 0.5) / 255.0;',
         '  outColor = vec4(clamp(res, 0.0, 1.0), 1.0);',
@@ -639,14 +654,14 @@
         if (!b.lm) { b.maskDirty = false; return; }
 
         ctx.fillStyle = '#fff';
-        tracePoly(ctx, expandPoly(hullOf(FACE_OVAL_RING, w, h), 1.05));
+        tracePoly(ctx, expandPoly(hullOf(FACE_OVAL_RING, w, h), 1.02));
 
-        // Excluir cejas, ojos y boca; la nariz se queda (es piel). La
-        // expansión es pequeña para no abrir un cerco sin suavizar alrededor
-        // de los labios/ojos, que se veía como "máscara".
+        // Excluir cejas y ojos. La boca se deja dentro: si se recorta, el
+        // filtro deja un cerco sin suavizar en el filtrum y alrededor de los
+        // labios que se lee como máscara.
         ctx.globalCompositeOperation = 'destination-out';
-        for (const ring of [RING_LEFT_BROW, RING_RIGHT_BROW, RING_LEFT_EYE, RING_RIGHT_EYE, RING_MOUTH]) {
-            tracePoly(ctx, expandPoly(hullOf(ring, w, h), 1.07));
+        for (const ring of [RING_LEFT_BROW, RING_RIGHT_BROW, RING_LEFT_EYE, RING_RIGHT_EYE]) {
+            tracePoly(ctx, expandPoly(hullOf(ring, w, h), 1.05));
         }
         ctx.globalCompositeOperation = 'source-over';
         b.maskDirty = false;
@@ -664,8 +679,8 @@
     // cambia; la mezcla temporal corre cada frame para que el contorno se
     // mueva suave y no se note el escalón de la detección.
     function blurMask() {
-        gaussPass(b.maskNewTex, b.maskTmpFbo, b.maskW, b.maskH, 1, 0, 2.2);
-        gaussPass(b.maskTmpTex, b.maskBlurFbo, b.maskW, b.maskH, 0, 1, 2.2);
+        gaussPass(b.maskNewTex, b.maskTmpFbo, b.maskW, b.maskH, 1, 0, 1.8);
+        gaussPass(b.maskTmpTex, b.maskBlurFbo, b.maskW, b.maskH, 0, 1, 1.8);
     }
 
     function blendMask(now) {
@@ -728,11 +743,13 @@
         const pr = use(b.programs.final);
         target(null, b.W, b.H);
         bindTex(0, b.videoTex);
-        bindTex(1, b.smoothTex || b.videoTex);
-        bindTex(2, b.maskTex[b.maskCur]);
+        bindTex(1, b.t.P || b.videoTex);
+        bindTex(2, b.smoothTex || b.videoTex);
+        bindTex(3, b.maskTex[b.maskCur]);
         gl.uniform1i(loc(pr, 'uVideo'), 0);
-        gl.uniform1i(loc(pr, 'uSmooth'), 1);
-        gl.uniform1i(loc(pr, 'uMask'), 2);
+        gl.uniform1i(loc(pr, 'uFine'), 1);
+        gl.uniform1i(loc(pr, 'uSmooth'), 2);
+        gl.uniform1i(loc(pr, 'uMask'), 3);
         gl.uniform1f(loc(pr, 'uSmoothK'), smoothK);
         gl.uniform1f(loc(pr, 'uGlowK'), glowK);
         gl.uniform1f(loc(pr, 'uSharpK'), sharpK);
