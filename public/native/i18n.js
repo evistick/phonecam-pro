@@ -1073,7 +1073,30 @@
         'capture.stopFirst': 'Detén la grabación antes de cambiar de cámara.',
         'capture.starting': 'Abriendo cámara...',
         'capture.downloadStarted': 'Descarga iniciada',
-        'capture.shareError': 'No se pudo guardar la captura.'
+        'capture.shareError': 'No se pudo guardar la captura.',
+
+        'menu.gallery': 'Fotos',
+        'menu.galleryDesc': 'Galería de Lensvia',
+        'menu.phoneGallery': 'Teléfono',
+        'menu.phoneGalleryDesc': 'Fotos del carrete',
+
+        'gallery.title': 'Fotos y videos',
+        'gallery.app': 'Lensvia',
+        'gallery.phone': 'Teléfono',
+        'gallery.empty': 'Aún no hay fotos ni videos. Haz una captura y aparecerá aquí.',
+        'gallery.phoneHint': 'Elige fotos o videos de tu carrete para verlos, exportarlos o guardarlos en Lensvia.',
+        'gallery.choose': 'Elegir del teléfono',
+        'gallery.phoneEmpty': 'Toca “Elegir del teléfono” para abrir tu carrete.',
+        'gallery.import': 'Guardar en Lensvia',
+        'gallery.export': 'Exportar',
+        'gallery.delete': 'Eliminar',
+        'gallery.deleteConfirm': '¿Eliminar esta captura de la galería?',
+        'gallery.deleted': 'Eliminado de la galería',
+        'gallery.imported': 'Guardado en Lensvia',
+        'gallery.added': 'Añadido a la galería',
+        'gallery.error': 'No se pudo guardar en la galería.',
+        'gallery.meta': '{count} archivos · {size}',
+        'gallery.shareHint': 'Usa “Guardar video” o “Guardar imagen” para exportarlo a Fotos.'
     });
 
     Object.assign(MESSAGES.en, {
@@ -1288,7 +1311,30 @@
         'capture.stopFirst': 'Stop recording before switching cameras.',
         'capture.starting': 'Opening camera...',
         'capture.downloadStarted': 'Download started',
-        'capture.shareError': 'Could not save the capture.'
+        'capture.shareError': 'Could not save the capture.',
+
+        'menu.gallery': 'Photos',
+        'menu.galleryDesc': 'Lensvia gallery',
+        'menu.phoneGallery': 'Phone',
+        'menu.phoneGalleryDesc': 'Camera roll',
+
+        'gallery.title': 'Photos & videos',
+        'gallery.app': 'Lensvia',
+        'gallery.phone': 'Phone',
+        'gallery.empty': 'No photos or videos yet. Take a capture and it will show up here.',
+        'gallery.phoneHint': 'Pick photos or videos from your camera roll to view them, export them or save them to Lensvia.',
+        'gallery.choose': 'Choose from phone',
+        'gallery.phoneEmpty': 'Tap “Choose from phone” to open your camera roll.',
+        'gallery.import': 'Save to Lensvia',
+        'gallery.export': 'Export',
+        'gallery.delete': 'Delete',
+        'gallery.deleteConfirm': 'Delete this capture from the gallery?',
+        'gallery.deleted': 'Removed from gallery',
+        'gallery.imported': 'Saved to Lensvia',
+        'gallery.added': 'Added to gallery',
+        'gallery.error': 'Could not save to the gallery.',
+        'gallery.meta': '{count} files · {size}',
+        'gallery.shareHint': 'Use “Save Video” or “Save Image” to export it to Photos.'
     });
 
     Object.assign(MESSAGES['zh-CN'], {
@@ -1503,7 +1549,30 @@
         'capture.stopFirst': '切换相机前请先停止录制。',
         'capture.starting': '正在打开相机…',
         'capture.downloadStarted': '已开始下载',
-        'capture.shareError': '无法保存拍摄内容。'
+        'capture.shareError': '无法保存拍摄内容。',
+
+        'menu.gallery': '照片',
+        'menu.galleryDesc': 'Lensvia 相册',
+        'menu.phoneGallery': '手机',
+        'menu.phoneGalleryDesc': '手机相册',
+
+        'gallery.title': '照片和视频',
+        'gallery.app': 'Lensvia',
+        'gallery.phone': '手机',
+        'gallery.empty': '还没有照片或视频。拍摄后会显示在这里。',
+        'gallery.phoneHint': '从手机相册选择照片或视频，以查看、导出或保存到 Lensvia。',
+        'gallery.choose': '从手机选择',
+        'gallery.phoneEmpty': '点按“从手机选择”打开手机相册。',
+        'gallery.import': '保存到 Lensvia',
+        'gallery.export': '导出',
+        'gallery.delete': '删除',
+        'gallery.deleteConfirm': '要从相册中删除这个拍摄吗？',
+        'gallery.deleted': '已从相册删除',
+        'gallery.imported': '已保存到 Lensvia',
+        'gallery.added': '已添加到相册',
+        'gallery.error': '无法保存到相册。',
+        'gallery.meta': '{count} 个文件 · {size}',
+        'gallery.shareHint': '选择“存储视频”或“存储图像”即可导出到照片。'
     });
 
     Object.assign(MESSAGES['pt-BR'], {
@@ -1718,7 +1787,30 @@
         'capture.stopFirst': 'Pare a gravação antes de trocar a câmera.',
         'capture.starting': 'Abrindo câmera...',
         'capture.downloadStarted': 'Download iniciado',
-        'capture.shareError': 'Não foi possível salvar a captura.'
+        'capture.shareError': 'Não foi possível salvar a captura.',
+
+        'menu.gallery': 'Fotos',
+        'menu.galleryDesc': 'Galeria do Lensvia',
+        'menu.phoneGallery': 'Celular',
+        'menu.phoneGalleryDesc': 'Fotos do celular',
+
+        'gallery.title': 'Fotos e vídeos',
+        'gallery.app': 'Lensvia',
+        'gallery.phone': 'Celular',
+        'gallery.empty': 'Ainda não há fotos ou vídeos. Faça uma captura e ela aparecerá aqui.',
+        'gallery.phoneHint': 'Escolha fotos ou vídeos do seu celular para ver, exportar ou salvar no Lensvia.',
+        'gallery.choose': 'Escolher do celular',
+        'gallery.phoneEmpty': 'Toque em “Escolher do celular” para abrir a galeria.',
+        'gallery.import': 'Salvar no Lensvia',
+        'gallery.export': 'Exportar',
+        'gallery.delete': 'Excluir',
+        'gallery.deleteConfirm': 'Excluir esta captura da galeria?',
+        'gallery.deleted': 'Removido da galeria',
+        'gallery.imported': 'Salvo no Lensvia',
+        'gallery.added': 'Adicionado à galeria',
+        'gallery.error': 'Não foi possível salvar na galeria.',
+        'gallery.meta': '{count} arquivos · {size}',
+        'gallery.shareHint': 'Use “Salvar vídeo” ou “Salvar imagem” para exportar para Fotos.'
     });
 
     Object.assign(MESSAGES.ja, {
@@ -1933,7 +2025,30 @@
         'capture.stopFirst': 'カメラを切り替える前に録画を停止してください。',
         'capture.starting': 'カメラを開いています…',
         'capture.downloadStarted': 'ダウンロードを開始しました',
-        'capture.shareError': '撮影した内容を保存できませんでした。'
+        'capture.shareError': '撮影した内容を保存できませんでした。',
+
+        'menu.gallery': '写真',
+        'menu.galleryDesc': 'Lensviaのギャラリー',
+        'menu.phoneGallery': '電話',
+        'menu.phoneGalleryDesc': 'カメラロール',
+
+        'gallery.title': '写真と動画',
+        'gallery.app': 'Lensvia',
+        'gallery.phone': '電話',
+        'gallery.empty': '写真や動画はまだありません。撮影するとここに表示されます。',
+        'gallery.phoneHint': 'カメラロールから写真や動画を選んで、表示・書き出し・Lensviaへの保存ができます。',
+        'gallery.choose': '電話から選ぶ',
+        'gallery.phoneEmpty': '「電話から選ぶ」をタップしてカメラロールを開きます。',
+        'gallery.import': 'Lensviaに保存',
+        'gallery.export': '書き出す',
+        'gallery.delete': '削除',
+        'gallery.deleteConfirm': 'この撮影をギャラリーから削除しますか？',
+        'gallery.deleted': 'ギャラリーから削除しました',
+        'gallery.imported': 'Lensviaに保存しました',
+        'gallery.added': 'ギャラリーに追加しました',
+        'gallery.error': 'ギャラリーに保存できませんでした。',
+        'gallery.meta': '{count}個のファイル · {size}',
+        'gallery.shareHint': '「ビデオを保存」または「画像を保存」で写真に書き出せます。'
     });
 
     let currentLang = null;

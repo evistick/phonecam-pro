@@ -82,6 +82,9 @@ facingMode: 'environment', // 'user' or 'environment'
         captureLastFile: null,
         captureLastURL: null,
         captureLastKind: null,
+        captureLastEntry: null,
+        captureFinalizeToken: 0,
+        captureStopTimer: null,
         captureToastTimer: null
     };
 
@@ -247,6 +250,14 @@ facingMode: 'environment', // 'user' or 'environment'
         if (featurePhoto) featurePhoto.addEventListener('click', () => openEditor('photo'));
         const featureVideo = $('#feature-video');
         if (featureVideo) featureVideo.addEventListener('click', () => openEditor('video'));
+
+        // Galería interna: una pestaña con lo capturado en Lensvia y otra que
+        // abre el carrete del teléfono mediante el selector nativo de iOS.
+        const featureGallery = $('#feature-gallery');
+        if (featureGallery) featureGallery.addEventListener('click', () => openGallery('app'));
+        const featurePhoneGallery = $('#feature-phone-gallery');
+        if (featurePhoneGallery) featurePhoneGallery.addEventListener('click', () => openGallery('phone'));
+        initGalleryControls();
 
         // Escáner QR del PC (pantalla de conexión)
         const qrLaunch = $('#btn-connect-qr');
@@ -2453,6 +2464,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (state.mode === 'scan') teardownScanSession();
         showScreen('capture');
         updateCaptureUI();
+        refreshCaptureThumb();
         await startCaptureCamera();
     }
 
@@ -2662,6 +2674,10 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     function toggleCaptureBeauty() {
+        if (state.captureRecording) {
+            showCaptureToast(t('capture.stopFirst'), '');
+            return;
+        }
         const cfg = state.captureBeautyConfig;
         cfg.on = !cfg.on;
         updateCaptureBeautyUI();
@@ -2679,6 +2695,10 @@ facingMode: 'environment', // 'user' or 'environment'
         state.captureChunks = [];
         state.captureRecording = false;
         state.captureRecordingLock = null;
+        if (state.captureStopTimer) {
+            clearTimeout(state.captureStopTimer);
+            state.captureStopTimer = null;
+        }
         if (state.captureRecordTimer) {
             clearInterval(state.captureRecordTimer);
             state.captureRecordTimer = null;
@@ -2693,6 +2713,7 @@ facingMode: 'environment', // 'user' or 'environment'
         releaseCapturePreviewURL();
         state.captureLastFile = null;
         state.captureLastKind = null;
+        state.captureLastEntry = null;
         clearCaptureThumb();
         hideCaptureToast();
         destroyCaptureGL();
@@ -3170,6 +3191,10 @@ facingMode: 'environment', // 'user' or 'environment'
             if (!blob) throw new Error('No image blob');
             const file = new File([blob], `lensvia-${captureStamp()}.jpg`, { type: 'image/jpeg' });
             showCapturePreview(file, 'photo');
+            galleryAdd(file, 'photo').then((entry) => {
+                state.captureLastEntry = entry;
+                updateCaptureThumb();
+            });
             showCaptureToast(t('capture.photoDone'), 'success');
         } catch (e) {
             console.error('Photo capture error:', e);
@@ -3180,11 +3205,12 @@ facingMode: 'environment', // 'user' or 'environment'
     function pickRecorderMime() {
         if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
         const options = [
-            'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-            'video/mp4;codecs=h264,aac',
             'video/mp4',
-            'video/webm;codecs=vp9,opus',
-            'video/webm;codecs=vp8,opus',
+            'video/mp4;codecs=avc1',
+            'video/mp4;codecs=avc1.42E01E',
+            'video/mp4;codecs=h264',
+            'video/webm;codecs=vp8',
+            'video/webm;codecs=vp9',
             'video/webm'
         ];
         for (const type of options) {
@@ -3195,19 +3221,87 @@ facingMode: 'environment', // 'user' or 'environment'
         return '';
     }
 
+    // Se graba el stream que ya se está viendo (cámara cruda o salida del motor
+    // de belleza). Así la grabación no depende de canvas.captureStream(), que
+    // en algunos WKWebView devuelve un track sin fotogramas y dejaba el video
+    // vacío. La belleza ya viene "quemada" en ese stream.
+    function captureRecordStream() {
+        const stream = state.captureStream;
+        if (!stream) return null;
+        const tracks = [];
+        stream.getVideoTracks().forEach((t) => {
+            if (t.readyState === 'live') tracks.push(t);
+        });
+        stream.getAudioTracks().forEach((t) => {
+            if (t.readyState === 'live') tracks.push(t);
+        });
+        return tracks.length ? new MediaStream(tracks) : null;
+    }
+
+    function finalizeCaptureRecording(recorder, mime, recordToken, fromTimeout) {
+        if (!recorder || recordToken !== state.captureRecordToken) return;
+        if (state.captureFinalizeToken === recordToken) return;
+        const chunks = state.captureChunks;
+        // Si el temporizador de seguridad se agota sin datos, el sistema aún
+        // puede entregar el bloque final en `onstop`; no cerramos la puerta.
+        if (!chunks.length && fromTimeout) {
+            state.captureRecording = false;
+            state.captureRecordingLock = null;
+            stopCaptureRecordTimer();
+            updateCaptureUI();
+            if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
+            return;
+        }
+        state.captureFinalizeToken = recordToken;
+        if (state.captureStopTimer) {
+            clearTimeout(state.captureStopTimer);
+            state.captureStopTimer = null;
+        }
+        state.captureChunks = [];
+        state.captureRecording = false;
+        state.captureRecordingLock = null;
+        stopCaptureRecordTimer();
+        updateCaptureUI();
+
+        if (!chunks.length || state.mode !== 'capture') {
+            if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
+            return;
+        }
+
+        const rawType = recorder.mimeType || mime || 'video/mp4';
+        const type = rawType.split(';')[0] || 'video/mp4';
+        const blob = new Blob(chunks, { type });
+        if (!blob.size) {
+            if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
+            return;
+        }
+        const ext = /mp4/i.test(type) ? 'mp4' : 'webm';
+        const file = new File([blob], `lensvia-${captureStamp()}.${ext}`, { type });
+        showCapturePreview(file, 'video');
+        galleryAdd(file, 'video').then((entry) => {
+            state.captureLastEntry = entry;
+            updateCaptureThumb();
+        });
+        showCaptureToast(t('capture.videoDone'), 'success');
+    }
+
     function startCaptureRecording() {
-        if (!state.captureStream || !captureVideo.videoWidth) {
+        if (state.captureRecording) return;
+        if (state.captureStopTimer) {
+            clearTimeout(state.captureStopTimer);
+            state.captureStopTimer = null;
+        }
+        if (!state.captureStream || !captureVideo || !captureVideo.videoWidth) {
             showCaptureToast(t('capture.videoError'), 'error');
             return;
         }
-        if (typeof MediaRecorder === 'undefined' || !captureCanvas.captureStream) {
+        if (typeof MediaRecorder === 'undefined') {
             showCaptureToast(t('capture.recordUnsupported'), 'error');
             return;
         }
 
-        renderCaptureFrame();
-        const dims = captureCrop();
-        if (!dims || !captureCanvas.width || !captureCanvas.height) {
+        const stream = captureRecordStream();
+        if (!stream) {
             showCaptureToast(t('capture.videoError'), 'error');
             return;
         }
@@ -3215,102 +3309,107 @@ facingMode: 'environment', // 'user' or 'environment'
         const mime = pickRecorderMime();
         const recorderOptions = mime ? { mimeType: mime } : {};
         // 1080p60 necesita bitrate real; el valor por defecto de WKWebView
-        // deja el vídeo blando y con artefactos de bloque.
-        if (state.captureMode === 'video') {
-            const px = Math.max(1, captureCanvas.width * captureCanvas.height);
-            recorderOptions.videoBitsPerSecond = Math.min(24000000, Math.max(6000000, Math.round(px * 6)));
-        }
-        let canvasStream = null;
-        let recordStream = null;
-        let recorder = null;
+        // deja el vídeo blando y con artefactos de bloque. 8 Mbps a 1080p es
+        // suficiente y más estable en iPhone que forzar 24 Mbps.
+        const settings = stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings
+            ? stream.getVideoTracks()[0].getSettings()
+            : {};
+        const vw = Number(settings.width) || captureVideo.videoWidth || 1920;
+        const vh = Number(settings.height) || captureVideo.videoHeight || 1080;
+        recorderOptions.videoBitsPerSecond = Math.min(16000000, Math.max(4000000, Math.round(vw * vh * 4)));
 
+        let recorder = null;
         try {
-            canvasStream = captureCanvas.captureStream(state.captureMode === 'video' ? 60 : 30);
-            const audioTracks = state.captureStream.getAudioTracks();
-            recordStream = new MediaStream([
-                ...canvasStream.getVideoTracks(),
-                ...audioTracks
-            ]);
-            recorder = new MediaRecorder(recordStream, recorderOptions);
+            recorder = new MediaRecorder(stream, recorderOptions);
         } catch (e) {
-            console.warn('Recorder with audio failed, trying video only:', e);
+            console.warn('Recorder with options failed, retrying defaults:', e);
             try {
-                canvasStream = canvasStream || captureCanvas.captureStream(state.captureMode === 'video' ? 60 : 30);
-                const videoOnly = new MediaStream([canvasStream.getVideoTracks()[0]]);
+                recorder = new MediaRecorder(stream);
+            } catch (e2) {
+                // Último recurso en WKWebView: grabar solo el video del stream.
+                console.warn('Recorder with audio failed, trying video only:', e2);
+                const videoOnly = new MediaStream(stream.getVideoTracks());
                 try {
                     recorder = new MediaRecorder(videoOnly, recorderOptions);
-                } catch (e2) {
-                    recorder = new MediaRecorder(videoOnly);
+                } catch (e3) {
+                    try {
+                        recorder = new MediaRecorder(videoOnly);
+                    } catch (e4) {
+                        console.error('Recorder unavailable:', e4);
+                        showCaptureToast(t('capture.recordUnsupported'), 'error');
+                        return;
+                    }
                 }
-            } catch (e2) {
-                console.error('Recorder unavailable:', e2);
-                showCaptureToast(t('capture.recordUnsupported'), 'error');
-                return;
             }
         }
 
         const recordToken = ++state.captureRecordToken;
+        state.captureFinalizeToken = 0;
         state.captureChunks = [];
-        state.captureRecordingLock = {
-            width: captureCanvas.width,
-            height: captureCanvas.height,
-            rect: {
-                x: dims.rectX,
-                y: dims.rectY,
-                w: dims.rectW,
-                h: dims.rectH
-            }
-        };
+        state.captureRecordingLock = null;
 
         recorder.ondataavailable = (event) => {
             if (recordToken === state.captureRecordToken && event.data && event.data.size) {
                 state.captureChunks.push(event.data);
             }
         };
-        recorder.onstop = () => {
+        recorder.onerror = () => {
             if (recordToken !== state.captureRecordToken) return;
-            const chunks = state.captureChunks;
-            state.captureChunks = [];
+            state.captureRecordToken++;
             state.captureRecording = false;
             state.captureRecordingLock = null;
+            state.captureRecorder = null;
             stopCaptureRecordTimer();
             updateCaptureUI();
-
-            if (!chunks.length || state.mode !== 'capture') return;
-
-            const type = recorder.mimeType || mime || 'video/mp4';
-            const blob = new Blob(chunks, { type });
-            const ext = /mp4/i.test(type) ? 'mp4' : 'webm';
-            const file = new File([blob], `lensvia-${captureStamp()}.${ext}`, { type });
-            showCapturePreview(file, 'video');
-            showCaptureToast(t('capture.videoDone'), 'success');
+            showCaptureToast(t('capture.videoError'), 'error');
         };
+        recorder.onstop = () => finalizeCaptureRecording(recorder, mime, recordToken);
 
         state.captureRecorder = recorder;
         state.captureRecording = true;
         try {
-            recorder.start(1000);
+            // Sin timeslice: en WKWebView el bloque completo al detener es más
+            // fiable que los fragmentos de `start(1000)`.
+            recorder.start();
         } catch (e) {
-            state.captureRecording = false;
-            state.captureRecordingLock = null;
-            state.captureRecorder = null;
-            showCaptureToast(t('capture.videoError'), 'error');
-            updateCaptureUI();
-            return;
+            try {
+                recorder.start(1000);
+            } catch (e2) {
+                state.captureRecording = false;
+                state.captureRecordingLock = null;
+                state.captureRecorder = null;
+                showCaptureToast(t('capture.videoError'), 'error');
+                updateCaptureUI();
+                return;
+            }
         }
         startCaptureRecordTimer();
         updateCaptureUI();
     }
 
     function stopCaptureRecording() {
-        if (!state.captureRecorder) return;
-        if (state.captureRecorder.state !== 'inactive') {
-            try { state.captureRecorder.stop(); } catch (e) { /* noop */ }
-        }
+        const recorder = state.captureRecorder;
+        if (!recorder) return;
+        // La UI se detiene al instante; el archivo se muestra en cuanto el
+        // sistema entrega el último bloque. El temporizador es una red de
+        // seguridad por si WKWebView no dispara `onstop`.
         state.captureRecording = false;
-        state.captureRecordingLock = null;
         stopCaptureRecordTimer();
         updateCaptureUI();
+        if (state.captureStopTimer) clearTimeout(state.captureStopTimer);
+        const stopToken = state.captureRecordToken;
+        state.captureStopTimer = setTimeout(() => {
+            state.captureStopTimer = null;
+            finalizeCaptureRecording(recorder, recorder.mimeType || pickRecorderMime(), stopToken, true);
+        }, 6000);
+        try {
+            if (recorder.state === 'recording') recorder.requestData();
+        } catch (e) { /* noop */ }
+        try {
+            if (recorder.state !== 'inactive') recorder.stop();
+        } catch (e) {
+            finalizeCaptureRecording(recorder, recorder.mimeType || pickRecorderMime(), stopToken, true);
+        }
     }
 
     function startCaptureRecordTimer() {
@@ -3356,6 +3455,7 @@ facingMode: 'environment', // 'user' or 'environment'
         const url = URL.createObjectURL(file);
         state.captureLastFile = file;
         state.captureLastKind = kind;
+        state.captureLastEntry = null;
         state.captureLastURL = url;
 
         const img = $('#capture-preview-img');
@@ -3389,11 +3489,17 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     function discardCapture() {
+        const entry = state.captureLastEntry;
         closeCapturePreview();
         releaseCapturePreviewURL();
         state.captureLastFile = null;
         state.captureLastKind = null;
-        clearCaptureThumb();
+        state.captureLastEntry = null;
+        if (entry) {
+            galleryDelete(entry);
+        } else {
+            clearCaptureThumb();
+        }
     }
 
     function clearCaptureThumb() {
@@ -3404,16 +3510,27 @@ facingMode: 'environment', // 'user' or 'environment'
         thumb.classList.add('hidden');
     }
 
+    // La miniatura de la izquierda muestra siempre la última captura guardada
+    // (aunque la app se haya cerrado y vuelto a abrir).
     function updateCaptureThumb() {
         const thumb = $('#capture-gallery');
         if (!thumb) return;
+        const latest = gallery.latest;
+        const kind = latest ? latest.kind : state.captureLastKind;
+        const hasMedia = !!(latest || state.captureLastFile);
         thumb.innerHTML = '';
-        thumb.classList.toggle('hidden', !state.captureLastFile);
-        thumb.classList.toggle('is-video', state.captureLastKind === 'video');
-        if (!state.captureLastFile) return;
-        if (state.captureLastKind === 'photo') {
+        thumb.classList.toggle('hidden', !hasMedia);
+        thumb.classList.toggle('is-video', kind === 'video');
+        if (!hasMedia) return;
+        let src = '';
+        if (latest) {
+            src = latest.thumb || (latest.kind === 'photo' ? galleryPlayURL(latest) : '');
+        } else if (state.captureLastKind === 'photo') {
+            src = state.captureLastURL || '';
+        }
+        if (src) {
             const img = document.createElement('img');
-            img.src = state.captureLastURL;
+            img.src = src;
             img.alt = '';
             thumb.appendChild(img);
         } else {
@@ -3423,40 +3540,522 @@ facingMode: 'environment', // 'user' or 'environment'
         }
     }
 
+    // Carga la última captura de IndexedDB para que la miniatura siga ahí
+    // después de cerrar y abrir la app.
+    function refreshCaptureThumb() {
+        return galleryLoad().then(() => updateCaptureThumb()).catch(() => {});
+    }
+
     function reopenCapturePreview() {
+        // La miniatura funciona como botón de galería: abre la rejilla con
+        // todas las capturas (la última queda arriba a la izquierda).
+        if (gallery.latest || gallery.items.length) {
+            openGallery('app');
+            return;
+        }
         if (!state.captureLastFile) return;
         showCapturePreview(state.captureLastFile, state.captureLastKind);
     }
 
-    async function shareCaptureFile() {
-        const file = state.captureLastFile;
-        if (!file) return;
-
+    async function shareMediaFile(file, fallbackURL) {
+        if (!file) return false;
         const nav = navigator;
-        if (nav.share && typeof nav.canShare === 'function') {
+        if (nav.share) {
             try {
-                if (nav.canShare({ files: [file] })) {
+                if (typeof nav.canShare !== 'function' || nav.canShare({ files: [file] })) {
                     await nav.share({ files: [file], title: 'Lensvia' });
-                    return;
+                    return true;
                 }
             } catch (e) {
-                if (e && e.name === 'AbortError') return;
+                if (e && e.name === 'AbortError') return true;
             }
         }
 
         // Fallback para navegadores sin Web Share con archivos.
         try {
+            const url = fallbackURL || URL.createObjectURL(file);
             const a = document.createElement('a');
-            a.href = state.captureLastURL;
-            a.download = file.name;
+            a.href = url;
+            a.download = file.name || 'lensvia';
             a.rel = 'noopener';
             document.body.appendChild(a);
             a.click();
             a.remove();
+            if (!fallbackURL) setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* noop */ } }, 10000);
             showCaptureToast(t('capture.downloadStarted'), '');
+            return true;
         } catch (e) {
             showCaptureToast(t('capture.shareError'), 'error');
+            return false;
         }
+    }
+
+    async function shareCaptureFile() {
+        await shareMediaFile(state.captureLastFile, state.captureLastURL);
+    }
+
+    // ─── Galería interna (IndexedDB) ────────────────────────
+    // Las capturas se guardan como Blob en el almacenamiento de la app: ocupan
+    // espacio real del iPhone y siguen ahí al cerrar la app. La pestaña
+    // "Teléfono" abre el selector nativo de fotos/videos del carrete.
+
+    const GALLERY_DB_NAME = 'lensvia-gallery';
+    const GALLERY_STORE = 'media';
+    const gallery = {
+        db: null,
+        items: [],
+        latest: null,
+        phone: [],
+        current: null,
+        urls: new Map()
+    };
+
+    function initGalleryControls() {
+        const close = $('#gallery-close');
+        if (close) close.addEventListener('click', closeGallery);
+        const tabApp = $('#gallery-tab-app');
+        if (tabApp) tabApp.addEventListener('click', () => setGalleryTab('app'));
+        const tabPhone = $('#gallery-tab-phone');
+        if (tabPhone) tabPhone.addEventListener('click', () => setGalleryTab('phone'));
+        const pick = $('#gallery-phone-pick');
+        const input = $('#gallery-phone-input');
+        if (pick && input) pick.addEventListener('click', () => input.click());
+        if (input) input.addEventListener('change', () => {
+            onPhoneGalleryPicked(input.files);
+            input.value = '';
+        });
+        const grid = $('#gallery-grid');
+        if (grid) grid.addEventListener('click', (e) => {
+            const item = e.target.closest('.gallery-item');
+            if (!item) return;
+            const entry = gallery.items.find((it) => String(it.id) === item.dataset.id);
+            if (entry) openGalleryEntry(entry, 'app');
+        });
+        const phoneGrid = $('#gallery-phone-grid');
+        if (phoneGrid) phoneGrid.addEventListener('click', (e) => {
+            const item = e.target.closest('.gallery-item');
+            if (!item) return;
+            const entry = gallery.phone[Number(item.dataset.index)];
+            if (entry) openGalleryEntry(entry, 'phone');
+        });
+        const viewerClose = $('#gallery-viewer-close');
+        if (viewerClose) viewerClose.addEventListener('click', closeGalleryViewer);
+        const viewerDelete = $('#gallery-viewer-delete');
+        if (viewerDelete) viewerDelete.addEventListener('click', deleteGalleryCurrent);
+        const viewerImport = $('#gallery-viewer-import');
+        if (viewerImport) viewerImport.addEventListener('click', importGalleryCurrent);
+        const viewerShare = $('#gallery-viewer-share');
+        if (viewerShare) viewerShare.addEventListener('click', shareGalleryCurrent);
+        document.addEventListener('lensvia:langchange', () => {
+            const overlay = $('#gallery-overlay');
+            if (overlay && !overlay.classList.contains('hidden')) renderGallery();
+            const viewer = $('#gallery-viewer');
+            if (viewer && !viewer.classList.contains('hidden')) updateGalleryViewerMeta();
+        });
+    }
+
+    function galleryOpenDB() {
+        if (gallery.db) return Promise.resolve(gallery.db);
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) {
+                reject(new Error('IndexedDB no disponible'));
+                return;
+            }
+            const req = indexedDB.open(GALLERY_DB_NAME, 1);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(GALLERY_STORE)) {
+                    const store = db.createObjectStore(GALLERY_STORE, { keyPath: 'id', autoIncrement: true });
+                    store.createIndex('createdAt', 'createdAt');
+                }
+            };
+            req.onsuccess = () => {
+                gallery.db = req.result;
+                resolve(gallery.db);
+            };
+            req.onerror = () => reject(req.error || new Error('IndexedDB'));
+        });
+    }
+
+    function galleryPlayURL(entry) {
+        if (!entry) return '';
+        const key = 'play-' + entry.id;
+        let url = gallery.urls.get(key);
+        if (!url) {
+            try {
+                url = URL.createObjectURL(entry.blob);
+                gallery.urls.set(key, url);
+            } catch (e) { url = ''; }
+        }
+        return url;
+    }
+
+    // Miniatura cuadrada para la rejilla (y para la miniatura de la cámara).
+    function galleryThumbFromFile(file, kind) {
+        return new Promise((resolve) => {
+            let url = '';
+            let finished = false;
+            const done = (thumb) => {
+                if (finished) return;
+                finished = true;
+                if (url) { try { URL.revokeObjectURL(url); } catch (e) { /* noop */ } }
+                resolve(thumb || '');
+            };
+            try { url = URL.createObjectURL(file); } catch (e) { resolve(''); return; }
+            const max = 420;
+            const draw = (source, w, h) => {
+                try {
+                    const scale = Math.min(1, max / Math.max(w, h));
+                    const cw = Math.max(1, Math.round(w * scale));
+                    const ch = Math.max(1, Math.round(h * scale));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = cw;
+                    canvas.height = ch;
+                    canvas.getContext('2d').drawImage(source, 0, 0, cw, ch);
+                    done(canvas.toDataURL('image/jpeg', 0.72));
+                } catch (e) { done(''); }
+            };
+            if (kind === 'photo') {
+                const img = new Image();
+                const timer = setTimeout(() => done(''), 5000);
+                img.onload = () => {
+                    clearTimeout(timer);
+                    draw(img, img.naturalWidth || 1, img.naturalHeight || 1);
+                };
+                img.onerror = () => { clearTimeout(timer); done(''); };
+                img.src = url;
+                return;
+            }
+            const video = document.createElement('video');
+            video.muted = true;
+            video.playsInline = true;
+            video.preload = 'metadata';
+            const timer = setTimeout(() => done(''), 6000);
+            video.onloadeddata = () => {
+                try { video.currentTime = Math.min(0.2, (video.duration || 1) * 0.1); }
+                catch (e) {
+                    clearTimeout(timer);
+                    draw(video, video.videoWidth || 1, video.videoHeight || 1);
+                }
+            };
+            video.onseeked = () => {
+                clearTimeout(timer);
+                draw(video, video.videoWidth || 1, video.videoHeight || 1);
+            };
+            video.onerror = () => { clearTimeout(timer); done(''); };
+            video.src = url;
+        });
+    }
+
+    function galleryAdd(file, kind) {
+        if (!file) return Promise.resolve(null);
+        const entry = {
+            kind: kind === 'video' ? 'video' : 'photo',
+            name: file.name || ('lensvia-' + captureStamp()),
+            type: file.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+            size: file.size || 0,
+            createdAt: Date.now(),
+            thumb: '',
+            blob: file
+        };
+        return galleryOpenDB().then((db) => new Promise((resolve, reject) => {
+            const tx = db.transaction(GALLERY_STORE, 'readwrite');
+            const req = tx.objectStore(GALLERY_STORE).add(entry);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        })).then((id) => {
+            entry.id = id;
+            gallery.items.unshift(entry);
+            gallery.latest = entry;
+            if (navigator.storage && navigator.storage.persist) {
+                try {
+                    const p = navigator.storage.persist();
+                    if (p && p.catch) p.catch(() => {});
+                } catch (e) { /* noop */ }
+            }
+            // La miniatura se genera en segundo plano: la captura ya está
+            // guardada y disponible aunque el video tarde en decodificar.
+            galleryThumbFromFile(file, entry.kind).then((thumb) => {
+                if (!thumb || !gallery.items.some((it) => it.id === entry.id)) return;
+                entry.thumb = thumb;
+                galleryPut(entry);
+                updateCaptureThumb();
+                const overlay = $('#gallery-overlay');
+                if (overlay && !overlay.classList.contains('hidden')) renderGallery();
+            }).catch(() => {});
+            updateCaptureThumb();
+            return entry;
+        }).catch((e) => {
+            console.warn('Gallery save error:', e);
+            showCaptureToast(t('gallery.error'), 'error');
+            return null;
+        });
+    }
+
+    function galleryPut(entry) {
+        return galleryOpenDB().then((db) => new Promise((resolve, reject) => {
+            const tx = db.transaction(GALLERY_STORE, 'readwrite');
+            const req = tx.objectStore(GALLERY_STORE).put(entry);
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+        })).catch(() => {});
+    }
+
+    function galleryLoad() {
+        return galleryOpenDB().then((db) => new Promise((resolve, reject) => {
+            const tx = db.transaction(GALLERY_STORE, 'readonly');
+            const req = tx.objectStore(GALLERY_STORE).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => reject(req.error);
+        })).then((items) => {
+            gallery.items = items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            gallery.latest = gallery.items[0] || null;
+            return gallery.items;
+        }).catch((e) => {
+            console.warn('Gallery load error:', e);
+            gallery.items = [];
+            gallery.latest = null;
+            return gallery.items;
+        });
+    }
+
+    function galleryDelete(entry) {
+        if (!entry || !entry.id) return Promise.resolve();
+        const id = entry.id;
+        return galleryOpenDB().then((db) => new Promise((resolve) => {
+            const tx = db.transaction(GALLERY_STORE, 'readwrite');
+            const req = tx.objectStore(GALLERY_STORE).delete(id);
+            req.onsuccess = () => resolve();
+            req.onerror = () => resolve();
+        })).catch(() => {}).then(() => {
+            gallery.items = gallery.items.filter((it) => it.id !== id);
+            if (gallery.latest && gallery.latest.id === id) {
+                gallery.latest = gallery.items[0] || null;
+            }
+            const key = 'play-' + id;
+            const url = gallery.urls.get(key);
+            if (url) {
+                try { URL.revokeObjectURL(url); } catch (e) { /* noop */ }
+                gallery.urls.delete(key);
+            }
+            if (gallery.current && gallery.current.entry && gallery.current.entry.id === id) {
+                closeGalleryViewer();
+            }
+            updateCaptureThumb();
+            renderGallery();
+        });
+    }
+
+    function galleryEntryFile(entry) {
+        if (!entry) return null;
+        const type = entry.type || (entry.kind === 'video' ? 'video/mp4' : 'image/jpeg');
+        const name = entry.name || (entry.kind === 'video' ? 'lensvia.mp4' : 'lensvia.jpg');
+        try {
+            if (entry.blob instanceof File && entry.blob.name === name) return entry.blob;
+            return new File([entry.blob], name, { type });
+        } catch (e) {
+            return entry.blob;
+        }
+    }
+
+    function formatGallerySize(bytes) {
+        if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+        if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+        return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function galleryItemElement(entry, index, source) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gallery-item' + (entry.kind === 'video' ? ' is-video' : '');
+        if (source === 'app') btn.dataset.id = String(entry.id);
+        else btn.dataset.index = String(index);
+        const thumb = entry.thumb || (entry.kind === 'photo'
+            ? (source === 'app' ? galleryPlayURL(entry) : entry.url)
+            : '');
+        if (thumb) {
+            const img = document.createElement('img');
+            img.src = thumb;
+            img.alt = '';
+            btn.appendChild(img);
+        } else {
+            const ph = document.createElement('span');
+            ph.className = 'gallery-item-placeholder';
+            ph.textContent = entry.kind === 'video' ? '▶' : '🖼️';
+            btn.appendChild(ph);
+        }
+        if (entry.kind === 'video') {
+            const badge = document.createElement('span');
+            badge.className = 'gallery-item-badge';
+            badge.textContent = 'VIDEO';
+            btn.appendChild(badge);
+        }
+        return btn;
+    }
+
+    function renderGallery() {
+        const grid = $('#gallery-grid');
+        const empty = $('#gallery-empty');
+        if (grid) {
+            grid.innerHTML = '';
+            gallery.items.forEach((entry, index) => {
+                grid.appendChild(galleryItemElement(entry, index, 'app'));
+            });
+        }
+        if (empty) empty.classList.toggle('show', gallery.items.length === 0);
+        const phoneGrid = $('#gallery-phone-grid');
+        const phoneEmpty = $('#gallery-phone-empty');
+        if (phoneGrid) {
+            phoneGrid.innerHTML = '';
+            gallery.phone.forEach((entry, index) => {
+                phoneGrid.appendChild(galleryItemElement(entry, index, 'phone'));
+            });
+        }
+        if (phoneEmpty) phoneEmpty.classList.toggle('show', gallery.phone.length === 0);
+        const storage = $('#gallery-storage');
+        if (storage) {
+            const total = gallery.items.reduce((sum, it) => sum + (it.size || 0), 0);
+            storage.textContent = gallery.items.length
+                ? t('gallery.meta', { count: gallery.items.length, size: formatGallerySize(total) })
+                : '';
+        }
+    }
+
+    function setGalleryTab(tab) {
+        const isPhone = tab === 'phone';
+        const appTab = $('#gallery-tab-app');
+        const phoneTab = $('#gallery-tab-phone');
+        const appPanel = $('#gallery-panel-app');
+        const phonePanel = $('#gallery-panel-phone');
+        if (appTab) { appTab.classList.toggle('active', !isPhone); appTab.setAttribute('aria-selected', String(!isPhone)); }
+        if (phoneTab) { phoneTab.classList.toggle('active', isPhone); phoneTab.setAttribute('aria-selected', String(isPhone)); }
+        if (appPanel) appPanel.classList.toggle('hidden', isPhone);
+        if (phonePanel) phonePanel.classList.toggle('hidden', !isPhone);
+    }
+
+    async function openGallery(tab) {
+        const overlay = $('#gallery-overlay');
+        if (!overlay) return;
+        overlay.classList.remove('hidden');
+        setGalleryTab(tab === 'phone' ? 'phone' : 'app');
+        await galleryLoad();
+        renderGallery();
+    }
+
+    function closeGallery() {
+        const overlay = $('#gallery-overlay');
+        if (overlay) overlay.classList.add('hidden');
+        closeGalleryViewer();
+    }
+
+    function openGalleryEntry(entry, source) {
+        if (!entry) return;
+        gallery.current = { entry, source };
+        const viewer = $('#gallery-viewer');
+        const img = $('#gallery-viewer-img');
+        const video = $('#gallery-viewer-video');
+        const title = $('#gallery-viewer-title');
+        const del = $('#gallery-viewer-delete');
+        const imp = $('#gallery-viewer-import');
+        if (!viewer || !img || !video) return;
+
+        try { video.pause(); } catch (e) { /* noop */ }
+        video.removeAttribute('src');
+        video.classList.add('hidden');
+        img.removeAttribute('src');
+        img.classList.add('hidden');
+
+        const url = source === 'phone' ? entry.url : galleryPlayURL(entry);
+        if (entry.kind === 'video') {
+            video.src = url;
+            video.classList.remove('hidden');
+            try { video.load(); } catch (e) { /* noop */ }
+        } else {
+            img.src = url;
+            img.classList.remove('hidden');
+        }
+        if (title) title.textContent = entry.kind === 'video' ? t('capture.video') : t('capture.photo');
+        if (del) del.classList.toggle('hidden', source !== 'app');
+        if (imp) imp.classList.toggle('hidden', source !== 'phone');
+        updateGalleryViewerMeta();
+        viewer.classList.remove('hidden');
+    }
+
+    function updateGalleryViewerMeta() {
+        const cur = gallery.current;
+        const meta = $('#gallery-viewer-meta');
+        if (!cur || !meta) return;
+        const title = $('#gallery-viewer-title');
+        if (title) title.textContent = cur.entry.kind === 'video' ? t('capture.video') : t('capture.photo');
+        const size = cur.source === 'phone' ? (cur.entry.file && cur.entry.file.size) : cur.entry.size;
+        meta.textContent = [
+            cur.entry.kind === 'video' ? t('capture.video') : t('capture.photo'),
+            formatGallerySize(size || 0),
+            t('gallery.shareHint')
+        ].filter(Boolean).join(' · ');
+    }
+
+    function closeGalleryViewer() {
+        const viewer = $('#gallery-viewer');
+        if (viewer) viewer.classList.add('hidden');
+        const img = $('#gallery-viewer-img');
+        const video = $('#gallery-viewer-video');
+        if (img) {
+            img.removeAttribute('src');
+            img.classList.add('hidden');
+        }
+        if (video) {
+            try { video.pause(); } catch (e) { /* noop */ }
+            video.removeAttribute('src');
+            video.classList.add('hidden');
+        }
+        gallery.current = null;
+    }
+
+    async function shareGalleryCurrent() {
+        const cur = gallery.current;
+        if (!cur) return;
+        if (cur.source === 'phone') {
+            await shareMediaFile(cur.entry.file, cur.entry.url);
+        } else {
+            await shareMediaFile(galleryEntryFile(cur.entry));
+        }
+    }
+
+    async function deleteGalleryCurrent() {
+        const cur = gallery.current;
+        if (!cur || cur.source !== 'app') return;
+        if (!window.confirm(t('gallery.deleteConfirm'))) return;
+        await galleryDelete(cur.entry);
+        showCaptureToast(t('gallery.deleted'), '');
+    }
+
+    async function importGalleryCurrent() {
+        const cur = gallery.current;
+        if (!cur || cur.source !== 'phone') return;
+        const entry = await galleryAdd(cur.entry.file, cur.entry.kind);
+        if (!entry) return;
+        showCaptureToast(t('gallery.imported'), 'success');
+        closeGalleryViewer();
+        setGalleryTab('app');
+        renderGallery();
+    }
+
+    async function onPhoneGalleryPicked(fileList) {
+        const files = Array.prototype.slice.call(fileList || []);
+        gallery.phone.forEach((item) => {
+            if (item.url) { try { URL.revokeObjectURL(item.url); } catch (e) { /* noop */ } }
+        });
+        gallery.phone = [];
+        for (const file of files) {
+            const kind = /^video\//i.test(file.type) ? 'video' : 'photo';
+            const thumb = await galleryThumbFromFile(file, kind);
+            let url = '';
+            try { url = URL.createObjectURL(file); } catch (e) { continue; }
+            gallery.phone.push({ kind, file, url, thumb, name: file.name, size: file.size });
+        }
+        renderGallery();
     }
 
     function showCaptureToast(message, type) {

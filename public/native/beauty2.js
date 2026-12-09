@@ -17,9 +17,9 @@
  *  - Ruido de croma eliminado: el croma sale del suavizado y se restaura
  *    entre un 45 % y el 100 % del original según el ajuste.
  *  - Los medios tonos de la piel suben ligeramente (como el Smooth de
- *    TikTok) dentro de la máscara, sin blanquear ni cambiar el tono.
- *  - El brillo se aplica solo a altas luces y dentro de la máscara, con
- *    dithering para evitar bandas.
+ *    TikTok) dentro de la máscara.
+ *  - "Blanquear piel" aclara la luminancia dentro de la máscara y baja un
+ *    poco la saturación del rostro, con dithering para evitar bandas.
  *  - La detección corre a 15-33 fps y el render a 60; el detector usa el
  *    frame crudo (no el retocado) para no realimentarse.
  *
@@ -275,12 +275,18 @@
         // la máscara para no alterar el fondo y se mezcla con el mismo
         // difuminado, sin costura en la mandíbula.
         '  outY += uSmoothK * 0.07 * smoothstep(0.15, 0.75, outY) * m;',
+        // Blanqueamiento: aclara la piel dentro de la máscara y reduce un poco
+        // el croma (rojez) para un tono más limpio, sin tocar el fondo.
+        '  float whiten = uGlowK * m;',
+        '  outY += (1.0 - outY) * 0.40 * smoothstep(0.05, 0.90, outY) * whiten;',
         // Nitidez: solo fuera de la piel, para no amplificar el ruido del rostro.
         '  outY += fine * uSharpK * 0.35 * (1.0 - m);',
         '  float chromaMix = mix(1.0 - 0.55 * uSmoothK, 1.0, edgeK * 0.85);',
-        '  vec3 res = toRGB(vec3(outY, mix(ly.yz, sy.yz, chromaMix)));',
-        '  float hi = smoothstep(0.70, 0.98, outY);',
-        '  res += uGlowK * 0.02 * hi * vec3(1.0, 0.998, 0.99);',
+        '  vec2 chroma = mix(ly.yz, sy.yz, chromaMix);',
+        '  chroma = mix(chroma, vec2(0.5), whiten * 0.14);',
+        '  vec3 res = toRGB(vec3(outY, chroma));',
+        '  float hi = smoothstep(0.72, 0.99, outY);',
+        '  res += uGlowK * 0.012 * hi * vec3(1.0, 0.998, 0.99);',
         '  res = mix(s, res, m);',
         '  res += (hash(gl_FragCoord.xy) - 0.5) / 255.0;',
         '  outColor = vec4(clamp(res, 0.0, 1.0), 1.0);',
