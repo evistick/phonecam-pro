@@ -1667,23 +1667,6 @@ facingMode: 'environment', // 'user' or 'environment'
         return state.mode === 'capture' ? state.captureBeautyConfig : state.beautyConfig;
     }
 
-    // El filtro de captura se percibía demasiado fuerte: a partir de ahora el
-    // 50 % del aspecto anterior equivale al 100 % nuevo. Los valores de la UI
-    // y de localStorage no cambian; solo se escala lo que recibe el motor.
-    // El modo en vivo (transmisión al PC) usa su propio mapeo sin tocar.
-    const CAPTURE_BEAUTY_GAIN = 0.5;
-
-    function captureEngineConfig() {
-        const cfg = state.captureBeautyConfig;
-        return {
-            on: cfg.on,
-            smooth: Math.round(cfg.smooth * CAPTURE_BEAUTY_GAIN),
-            glow: Math.round(cfg.glow * CAPTURE_BEAUTY_GAIN),
-            sharp: cfg.sharp,
-            faceMode: cfg.faceMode
-        };
-    }
-
     function loadCaptureBeautyConfig() {
         try {
             const raw = localStorage.getItem(CAPTURE_BEAUTY_CFG_KEY);
@@ -1740,7 +1723,7 @@ facingMode: 'environment', // 'user' or 'environment'
             if (!cfg.on) cfg.on = true;
             saveCaptureBeautyConfig();
             updateCaptureBeautyUI();
-            configureCaptureBeautyEngines();
+            configureCaptureBeautyEngines(cfg);
             queueCaptureBeautySync();
             syncFilterSheet();
             return;
@@ -2561,8 +2544,7 @@ facingMode: 'environment', // 'user' or 'environment'
         state.captureBeautyEngine = null;
     }
 
-    function configureCaptureBeautyEngines() {
-        const cfg = captureEngineConfig();
+    function configureCaptureBeautyEngines(cfg) {
         try { window.LensviaBeauty2 && LensviaBeauty2.configure(cfg); } catch (e) { /* noop */ }
         // v1 es un singleton compartido con la transmisión al PC: solo se
         // configura cuando es el motor de captura activo. Así el modo PC
@@ -2613,7 +2595,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     async function attachCaptureBeauty(serial) {
         if (state.captureBeautyOn) {
-            configureCaptureBeautyEngines();
+            configureCaptureBeautyEngines(state.captureBeautyConfig);
             return;
         }
         const raw = state.captureRawStream;
@@ -2622,7 +2604,7 @@ facingMode: 'environment', // 'user' or 'environment'
         state.captureBeautyUnavailable = false;
         stopCaptureBeautyEngines();
 
-        const cfg = captureEngineConfig();
+        const cfg = state.captureBeautyConfig;
         const opts = {
             rawStream: raw,
             fps: 60,
