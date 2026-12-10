@@ -2689,7 +2689,7 @@ facingMode: 'environment', // 'user' or 'environment'
         // grabado en vez de descartarlo: el video debe quedar en la galería
         // aunque el usuario salga de la cámara justo al parar.
         const session = state.captureSession;
-        if (session) finalizeCaptureSession(session, true);
+        if (session) finalizeCaptureSession(session);
         if (state.captureRecorder && state.captureRecorder.state !== 'inactive') {
             try { state.captureRecorder.stop(); } catch (e) { /* noop */ }
         }
@@ -3238,7 +3238,396 @@ facingMode: 'environment', // 'user' or 'environment'
         return tracks.length ? new MediaStream(tracks) : null;
     }
 
-    function finalizeCaptureRecording(session, fromTimeout) {
+    function hasWebCodecsRecorder() {
+        return typeof window.VideoEncoder === 'function'
+            && !!(window.Mp4Muxer && window.Mp4Muxer.Muxer && window.Mp4Muxer.ArrayBufferTarget);
+    }
+
+    function hasMediaRecorder() {
+        return typeof MediaRecorder !== 'undefined';
+    }
+
+    // En iPhone/iPad el MediaRecorder de WKWebView puede entregar blobs de 0
+    // bytes. Ahí se prefiere WebCodecs; en el resto de plataformas se mantiene
+    // MediaRecorder (que además conserva el audio del micrófono).
+    function isAppleMobile() {
+        const ua = navigator.userAgent || '';
+        return /iPhone|iPad|iPod/i.test(ua)
+            || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+    }
+
+    function shouldPreferWebCodecs() {
+        if (!hasWebCodecsRecorder() || webCodecsDisabled) return false;
+        return isAppleMobile() || !hasMediaRecorder();
+    }
+
+    function saveCaptureDiagnostics(info) {
+        try {
+            localStorage.setItem('lensvia-last-record', JSON.stringify(info));
+        } catch (e) { /* noop */ }
+    }
+
+    function releaseCaptureSessionState(session) {
+        if (state.captureSession !== session) return;
+        state.captureSession = null;
+        state.captureRecorder = null;
+        state.captureRecording = false;
+        state.captureRecordingLock = null;
+        stopCaptureRecordTimer();
+        updateCaptureUI();
+    }
+
+    // Cierra la sesión con el motor que esté usando. Se llama al salir de la
+    // cámara o al cambiar de pantalla, para no perder el clip en curso.
+    function finalizeCaptureSession(session) {
+        if (!session || session.finalized) return;
+        if (session.engine === 'webcodecs') {
+            finishWebCodecsSession(session);
+            return;
+        }
+        if (session.engine === 'media' && session.recorder) {
+            finalizeMediaSession(session);
+            return;
+        }
+        // El motor todavía se está preparando: se detendrá al terminar.
+        session.stopRequested = true;
+    }
+
+    // ─── Motor WebCodecs ────────────────────────────────────
+    // WKWebView puede dejar MediaRecorder sin datos (blobs de 0 bytes). Aquí
+    // los fotogramas del canvas ya procesado (con belleza) se codifican con
+    // VideoEncoder y se empaquetan en un MP4 real con mp4-muxer.
+    //
+    // Límites conocidos de WebKit que se evitan aquí:
+    //  - bug 258669: el encoder H.264 no emite nada por encima de ~912.000 px
+    //    (por ejemplo 1920x1080). Se graba como máximo a 900.000 px.
+    //  - iOS 26.2: los perfiles High/Main se quedan colgados sin emitir datos.
+    //    Se usa Baseline (avc1.42e0 / avc1.4200).
+    //  - Un encoder "soportado" puede quedarse mudo: antes de grabar se
+    //    codifican 3 fotogramas de prueba y se exige salida real.
+    const WEBCODECS_MAX_PIXELS = 900000;
+    const webCodecsProbeCache = new Map();
+    let webCodecsDisabled = false;
+
+    function webCodecsSizeCandidates() {
+        const w = captureCanvas.width;
+        const h = captureCanvas.height;
+        if (!w || !h) return [];
+        const sizes = [];
+        const add = (width, height) => {
+            width = Math.max(2, Math.round(width / 2) * 2);
+            height = Math.max(2, Math.round(height / 2) * 2);
+            if (!sizes.some((s) => s.width === width && s.height === height)) {
+                sizes.push({ width, height });
+            }
+        };
+        const pixels = w * h;
+        if (pixels <= WEBCODECS_MAX_PIXELS) {
+            add(w, h);
+        } else {
+            const scale = Math.sqrt(WEBCODECS_MAX_PIXELS / pixels);
+            add(w * scale, h * scale);
+        }
+        // Un segundo intento más pequeño por si el encoder del dispositivo
+        // rechaza el tamaño grande aunque isConfigSupported diga que sí.
+        const first = sizes[0];
+        if (first) add(first.width * 0.62, first.height * 0.62);
+        return sizes;
+    }
+
+    function probeWebCodecsConfig(config, width, height) {
+        const key = `${config.codec}:${width}x${height}`;
+        if (webCodecsProbeCache.has(key)) return Promise.resolve(webCodecsProbeCache.get(key));
+        return new Promise((resolve) => {
+            let settled = false;
+            let encoder = null;
+            let timer = 0;
+            const finish = (ok) => {
+                if (settled) return;
+                settled = true;
+                if (timer) clearTimeout(timer);
+                try {
+                    if (encoder && encoder.state !== 'closed') encoder.close();
+                } catch (e) { /* noop */ }
+                webCodecsProbeCache.set(key, ok);
+                resolve(ok);
+            };
+            timer = setTimeout(() => finish(false), 2200);
+            try {
+                encoder = new window.VideoEncoder({
+                    output: (chunk) => {
+                        if (chunk && chunk.byteLength) finish(true);
+                    },
+                    error: () => finish(false)
+                });
+                encoder.configure(config);
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) { finish(false); return; }
+                ctx.fillStyle = '#7a7a7a';
+                ctx.fillRect(0, 0, width, height);
+                for (let i = 0; i < 3; i++) {
+                    const frame = new window.VideoFrame(canvas, {
+                        timestamp: i * 33333,
+                        duration: 33333
+                    });
+                    encoder.encode(frame, { keyFrame: i === 0 });
+                    frame.close();
+                }
+                encoder.flush().then(() => finish(true), () => finish(false));
+            } catch (e) {
+                finish(false);
+            }
+        });
+    }
+
+    async function pickWebCodecsConfig(width, height) {
+        // Baseline H.264 con dos niveles: 3.1 cubre ~720p y 4.0 el resto.
+        // Se evitan High/Main porque en iOS 26.2 no emiten fotogramas.
+        const codecs = ['avc1.42e01f', 'avc1.42e028'];
+        const bitrate = Math.round(Math.min(8000000, Math.max(2000000, width * height * 4)));
+        for (const codec of codecs) {
+            const config = {
+                codec,
+                width,
+                height,
+                bitrate,
+                framerate: 30,
+                latencyMode: 'realtime',
+                avc: { format: 'avc' }
+            };
+            let supported = false;
+            try {
+                const support = await window.VideoEncoder.isConfigSupported(config);
+                supported = !!(support && support.supported);
+            } catch (e) {
+                supported = false;
+            }
+            if (!supported) continue;
+            if (await probeWebCodecsConfig(config, width, height)) return config;
+        }
+        return null;
+    }
+
+    async function startWebCodecsSession(session) {
+        if (!hasWebCodecsRecorder() || webCodecsDisabled) return false;
+        const sizes = webCodecsSizeCandidates();
+        for (const size of sizes) {
+            const config = await pickWebCodecsConfig(size.width, size.height);
+            if (!config) continue;
+            if (session.finalized) return false;
+            const width = size.width;
+            const height = size.height;
+
+            let muxer = null;
+            let encoder = null;
+            try {
+                muxer = new window.Mp4Muxer.Muxer({
+                    target: new window.Mp4Muxer.ArrayBufferTarget(),
+                    video: { codec: 'avc', width: width, height: height, frameRate: 30 },
+                    fastStart: 'in-memory',
+                    firstTimestampBehavior: 'offset'
+                });
+                encoder = new window.VideoEncoder({
+                    output: (chunk, meta) => {
+                        try {
+                            muxer.addVideoChunk(chunk, meta);
+                            session.encodedChunks++;
+                        } catch (e) {
+                            session.error = String((e && e.message) || e);
+                        }
+                    },
+                    error: (e) => { session.error = String((e && e.message) || e); }
+                });
+                encoder.configure(config);
+            } catch (e) {
+                console.warn('WebCodecs recorder unavailable:', e);
+                try { if (encoder) encoder.close(); } catch (e2) { /* noop */ }
+                return false;
+            }
+
+            // El canvas de grabación pasa a este tamaño (el encuadre es el
+            // mismo; solo se reduce la resolución para que iOS pueda codificar).
+            const lock = state.captureRecordingLock;
+            state.captureRecordingLock = {
+                width: width,
+                height: height,
+                rect: lock ? lock.rect : {
+                    x: 0, y: 0, w: 1, h: 1
+                }
+            };
+            renderCaptureFrame();
+
+            session.engine = 'webcodecs';
+            session.encoder = encoder;
+            session.muxer = muxer;
+            session.mime = 'video/mp4';
+            session.codec = config.codec;
+            session.recordWidth = width;
+            session.recordHeight = height;
+            session.startedAt = performance.now();
+            session.lastFrameTs = 0;
+            session.frameCount = 0;
+            session.frameTimer = setInterval(() => encodeCaptureFrame(session), 1000 / 30);
+            encodeCaptureFrame(session);
+            return true;
+        }
+        // Ningún tamaño funcionó en este dispositivo: se usa MediaRecorder.
+        webCodecsDisabled = true;
+        return false;
+    }
+
+    function encodeCaptureFrame(session) {
+        if (!session || session.engine !== 'webcodecs' || session.finalized) return;
+        const encoder = session.encoder;
+        if (!encoder || encoder.state !== 'configured') return;
+        if (encoder.encodeQueueSize > 6) return;
+        if (!captureCanvas.width || !captureCanvas.height) return;
+        try {
+            renderCaptureFrame();
+            const now = performance.now();
+            let ts = Math.round((now - session.startedAt) * 1000);
+            if (ts <= session.lastFrameTs) ts = session.lastFrameTs + 1000;
+            const frame = new window.VideoFrame(captureCanvas, {
+                timestamp: ts,
+                duration: 33333
+            });
+            const keyFrame = session.frameCount === 0 || session.frameCount % 60 === 0;
+            encoder.encode(frame, { keyFrame: keyFrame });
+            frame.close();
+            session.lastFrameTs = ts;
+            session.frameCount++;
+        } catch (e) {
+            session.error = String((e && e.message) || e);
+        }
+    }
+
+    async function finishWebCodecsSession(session) {
+        if (!session || session.finalized) return;
+        if (session.frameTimer) {
+            clearInterval(session.frameTimer);
+            session.frameTimer = null;
+        }
+        // Un clip muy corto puede terminar antes del primer intervalo.
+        if (session.frameCount === 0) encodeCaptureFrame(session);
+        session.finalized = true;
+        releaseCaptureSessionState(session);
+        let blob = null;
+        try {
+            if (session.encoder && session.encoder.state !== 'closed') {
+                // En iOS flush() puede no resolver nunca si el encoder se
+                // quedó mudo: no se espera indefinidamente.
+                await Promise.race([
+                    session.encoder.flush().catch(() => {}),
+                    new Promise((resolve) => setTimeout(resolve, 2500))
+                ]);
+                try { session.encoder.close(); } catch (e) { /* noop */ }
+            }
+            if (session.muxer && session.encodedChunks > 0) {
+                session.muxer.finalize();
+                const buffer = session.muxer.target.buffer;
+                if (buffer && buffer.byteLength) blob = new Blob([buffer], { type: 'video/mp4' });
+            }
+        } catch (e) {
+            session.error = String((e && e.message) || e);
+        }
+        session.encoder = null;
+        session.muxer = null;
+        saveCaptureDiagnostics({
+            engine: 'webcodecs',
+            codec: session.codec || '',
+            size: `${session.recordWidth || 0}x${session.recordHeight || 0}`,
+            frames: session.frameCount,
+            encoded: session.encodedChunks,
+            bytes: blob ? blob.size : 0,
+            error: session.error || '',
+            at: Date.now()
+        });
+        if (!blob || !blob.size) {
+            if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
+            return;
+        }
+        const file = new File([blob], `lensvia-${captureStamp()}.mp4`, { type: 'video/mp4' });
+        galleryAdd(file, 'video', session.poster).then((entry) => {
+            if (!entry) return;
+            state.captureLastEntry = entry;
+            state.captureLastKind = 'video';
+            updateCaptureThumb();
+        });
+        if (state.mode === 'capture') showCaptureToast(t('capture.videoDone'), 'success');
+    }
+
+    // ─── Motor MediaRecorder (respaldo) ─────────────────────
+    function startMediaRecorderSession(session) {
+        if (!hasMediaRecorder()) return false;
+        const stream = captureRecordStream();
+        if (!stream) return false;
+
+        const mime = pickRecorderMime();
+        const recorderOptions = mime ? { mimeType: mime } : {};
+        const settings = stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings
+            ? stream.getVideoTracks()[0].getSettings()
+            : {};
+        const vw = Number(settings.width) || captureVideo.videoWidth || 1920;
+        const vh = Number(settings.height) || captureVideo.videoHeight || 1080;
+        recorderOptions.videoBitsPerSecond = Math.min(16000000, Math.max(4000000, Math.round(vw * vh * 4)));
+
+        let recorder = null;
+        try {
+            recorder = new MediaRecorder(stream, recorderOptions);
+        } catch (e) {
+            console.warn('Recorder with options failed, retrying defaults:', e);
+            try {
+                recorder = new MediaRecorder(stream);
+            } catch (e2) {
+                // Último recurso en WKWebView: grabar solo el video del stream.
+                console.warn('Recorder with audio failed, trying video only:', e2);
+                const videoOnly = new MediaStream(stream.getVideoTracks());
+                try {
+                    recorder = new MediaRecorder(videoOnly, recorderOptions);
+                } catch (e3) {
+                    try {
+                        recorder = new MediaRecorder(videoOnly);
+                    } catch (e4) {
+                        console.error('Recorder unavailable:', e4);
+                        return false;
+                    }
+                }
+            }
+        }
+
+        session.engine = 'media';
+        session.recorder = recorder;
+        session.mime = mime;
+        recorder.ondataavailable = (event) => {
+            if (session.finalized) return;
+            if (event.data && event.data.size) session.chunks.push(event.data);
+        };
+        recorder.onerror = () => {
+            session.error = 'recorder error';
+            finalizeMediaSession(session);
+        };
+        recorder.onstop = () => {
+            // WebKit a veces entrega el último `dataavailable` después de
+            // `onstop`; se espera un poco antes de construir el archivo.
+            setTimeout(() => finalizeMediaSession(session), 500);
+        };
+        try {
+            // Timeslice de 1 s: bloques periódicos por si `onstop` no llega.
+            recorder.start(1000);
+        } catch (e) {
+            try {
+                recorder.start();
+            } catch (e2) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function finalizeMediaSession(session) {
         if (!session || session.finalized) return;
         session.finalized = true;
         if (session.timer) {
@@ -3246,23 +3635,22 @@ facingMode: 'environment', // 'user' or 'environment'
             session.timer = null;
         }
         const recorder = session.recorder;
-        // Recoge el último bloque si el recorder sigue activo (red de
-        // seguridad cuando WKWebView no dispara `onstop`).
+        // Recoge el último bloque si el recorder sigue activo.
         try {
             if (recorder && recorder.state !== 'inactive') recorder.stop();
         } catch (e) { /* noop */ }
-
-        if (state.captureSession === session) {
-            state.captureSession = null;
-            state.captureRecorder = null;
-            state.captureRecording = false;
-            state.captureRecordingLock = null;
-            stopCaptureRecordTimer();
-            updateCaptureUI();
-        }
+        releaseCaptureSessionState(session);
 
         const chunks = session.chunks.slice();
         session.chunks = [];
+        saveCaptureDiagnostics({
+            engine: 'mediarecorder',
+            mime: (recorder && recorder.mimeType) || session.mime || '',
+            chunks: chunks.length,
+            bytes: chunks.reduce((n, c) => n + (c.size || 0), 0),
+            error: session.error || '',
+            at: Date.now()
+        });
 
         if (!chunks.length) {
             if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
@@ -3306,145 +3694,131 @@ facingMode: 'environment', // 'user' or 'environment'
         }
     }
 
-    function startCaptureRecording() {
+    async function startCaptureRecording() {
         if (state.captureRecording) return;
-        // Si la grabación anterior quedó a medias (WKWebView no disparó
-        // onstop), se guarda lo que haya y se libera el estado. Así se puede
-        // volver a grabar al instante, sin esperar temporizadores.
-        const previous = state.captureSession;
-        if (previous && !previous.finalized) {
-            finalizeCaptureRecording(previous, true);
-        }
+        // La sesión anterior, si aún está volcando, termina sola con su propio
+        // temporizador; no bloquea volver a grabar de inmediato.
         if (!state.captureStream || !captureVideo || !captureVideo.videoWidth) {
             showCaptureToast(t('capture.videoError'), 'error');
             return;
         }
-        if (typeof MediaRecorder === 'undefined') {
+        if (!hasWebCodecsRecorder() && !hasMediaRecorder()) {
             showCaptureToast(t('capture.recordUnsupported'), 'error');
             return;
         }
 
-        const stream = captureRecordStream();
-        if (!stream) {
+        try { renderCaptureFrame(); } catch (e) { /* noop */ }
+        const dims = captureCrop();
+        if (!dims || !captureCanvas.width || !captureCanvas.height) {
             showCaptureToast(t('capture.videoError'), 'error');
             return;
         }
-
-        const mime = pickRecorderMime();
-        const recorderOptions = mime ? { mimeType: mime } : {};
-        // 1080p60 necesita bitrate real; el valor por defecto de WKWebView
-        // deja el vídeo blando y con artefactos de bloque. 8 Mbps a 1080p es
-        // suficiente y más estable en iPhone que forzar 24 Mbps.
-        const settings = stream.getVideoTracks()[0] && stream.getVideoTracks()[0].getSettings
-            ? stream.getVideoTracks()[0].getSettings()
-            : {};
-        const vw = Number(settings.width) || captureVideo.videoWidth || 1920;
-        const vh = Number(settings.height) || captureVideo.videoHeight || 1080;
-        recorderOptions.videoBitsPerSecond = Math.min(16000000, Math.max(4000000, Math.round(vw * vh * 4)));
-
-        let recorder = null;
-        try {
-            recorder = new MediaRecorder(stream, recorderOptions);
-        } catch (e) {
-            console.warn('Recorder with options failed, retrying defaults:', e);
-            try {
-                recorder = new MediaRecorder(stream);
-            } catch (e2) {
-                // Último recurso en WKWebView: grabar solo el video del stream.
-                console.warn('Recorder with audio failed, trying video only:', e2);
-                const videoOnly = new MediaStream(stream.getVideoTracks());
-                try {
-                    recorder = new MediaRecorder(videoOnly, recorderOptions);
-                } catch (e3) {
-                    try {
-                        recorder = new MediaRecorder(videoOnly);
-                    } catch (e4) {
-                        console.error('Recorder unavailable:', e4);
-                        showCaptureToast(t('capture.recordUnsupported'), 'error');
-                        return;
-                    }
-                }
+        // Fija el encuadre durante todo el clip.
+        state.captureRecordingLock = {
+            width: captureCanvas.width,
+            height: captureCanvas.height,
+            rect: {
+                x: dims.rectX,
+                y: dims.rectY,
+                w: dims.rectW,
+                h: dims.rectH
             }
-        }
+        };
+        try { renderCaptureFrame(); } catch (e) { /* noop */ }
 
         const recordToken = ++state.captureRecordToken;
-        state.captureRecordingLock = null;
-
         const session = {
             token: recordToken,
-            recorder,
-            mime,
+            engine: null,
+            codec: '',
+            recorder: null,
+            encoder: null,
+            muxer: null,
+            frameTimer: null,
+            frameCount: 0,
+            encodedChunks: 0,
+            recordWidth: 0,
+            recordHeight: 0,
+            lastFrameTs: 0,
+            startedAt: 0,
             chunks: [],
+            mime: '',
+            error: '',
             finalized: false,
             timer: null,
-            poster: ''
+            stopRequested: false,
+            poster: capturePosterThumb()
         };
-        // Póster del primer fotograma: así el cuadro de la izquierda muestra
-        // una imagen aunque WebKit no pueda decodificar el video para sacar
-        // la miniatura.
-        try { renderCaptureFrame(); } catch (e) { /* noop */ }
-        session.poster = capturePosterThumb();
-
-        recorder.ondataavailable = (event) => {
-            if (session.finalized) return;
-            if (event.data && event.data.size) session.chunks.push(event.data);
-        };
-        recorder.onerror = () => {
-            if (session.finalized) return;
-            finalizeCaptureRecording(session, true);
-        };
-        recorder.onstop = () => finalizeCaptureRecording(session, false);
-
         state.captureSession = session;
-        state.captureRecorder = recorder;
         state.captureRecording = true;
-        try {
-            // Timeslice de 1 s: en WKWebView los bloques periódicos garantizan
-            // que el video se pueda reconstruir aunque `onstop` no llegue.
-            recorder.start(1000);
-        } catch (e) {
-            try {
-                recorder.start();
-            } catch (e2) {
-                session.finalized = true;
-                state.captureSession = null;
-                state.captureRecording = false;
-                state.captureRecordingLock = null;
-                state.captureRecorder = null;
-                showCaptureToast(t('capture.videoError'), 'error');
-                updateCaptureUI();
-                return;
-            }
-        }
         startCaptureRecordTimer();
         updateCaptureUI();
+
+        let started = false;
+        if (shouldPreferWebCodecs()) {
+            started = await startWebCodecsSession(session);
+        }
+        if (session.finalized) return;
+        if (state.captureSession !== session) {
+            // Se salió de la cámara mientras se preparaba el motor.
+            if (session.engine === 'webcodecs') finishWebCodecsSession(session);
+            else session.stopRequested = true;
+            return;
+        }
+        if (!started && session.stopRequested) {
+            session.finalized = true;
+            releaseCaptureSessionState(session);
+            return;
+        }
+        if (!started && hasMediaRecorder()) {
+            started = startMediaRecorderSession(session);
+        }
+        if (!started && hasWebCodecsRecorder() && !webCodecsDisabled) {
+            started = await startWebCodecsSession(session);
+        }
+        if (state.captureSession !== session) {
+            if (session.engine === 'webcodecs') finishWebCodecsSession(session);
+            else if (session.engine === 'media' && session.recorder) finalizeMediaSession(session);
+            return;
+        }
+        if (!started) {
+            session.finalized = true;
+            releaseCaptureSessionState(session);
+            showCaptureToast(t('capture.recordUnsupported'), 'error');
+            return;
+        }
+        if (session.stopRequested) stopCaptureRecording();
     }
 
     function stopCaptureRecording() {
         const session = state.captureSession;
         if (!session || session.finalized) return;
-        const recorder = session.recorder;
-        // La UI se detiene al instante; el archivo se guarda en cuanto el
-        // sistema entrega el último bloque. El temporizador es una red de
-        // seguridad por si WKWebView no dispara `onstop`.
+        if (!session.engine) {
+            // El motor todavía se está preparando: se cierra al estar listo.
+            session.stopRequested = true;
+            return;
+        }
         state.captureRecording = false;
         stopCaptureRecordTimer();
         updateCaptureUI();
+        if (session.engine === 'webcodecs') {
+            finishWebCodecsSession(session);
+            return;
+        }
+        // MediaRecorder: parar y esperar el último bloque.
+        const recorder = session.recorder;
         if (session.timer) clearTimeout(session.timer);
         try {
-            if (recorder.state === 'recording') recorder.requestData();
-        } catch (e) { /* noop */ }
-        try {
-            if (recorder.state !== 'inactive') recorder.stop();
+            if (recorder && recorder.state !== 'inactive') recorder.stop();
         } catch (e) { /* noop */ }
         session.timer = setTimeout(() => {
             session.timer = null;
             try {
-                if (recorder.state !== 'inactive') recorder.stop();
+                if (recorder && recorder.state !== 'inactive') recorder.stop();
             } catch (e) { /* noop */ }
             // Margen corto para que llegue el último `dataavailable`.
-            setTimeout(() => finalizeCaptureRecording(session, true), 350);
-        }, 4000);
+            setTimeout(() => finalizeMediaSession(session), 350);
+        }, 6000);
     }
 
     function startCaptureRecordTimer() {
