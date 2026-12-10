@@ -32,6 +32,10 @@
 
     // Índices de la malla MediaPipe (468 puntos).
     const FACE_OVAL_RING = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+    // La nariz sobresale del óvalo al girar la cabeza: sin estos puntos la
+    // máscara se cortaba en la punta de la nariz y el filtro "deformaba" el
+    // perfil. Se dibuja como cobertura aparte (ver buildMaskCanvas).
+    const NOSE_RING = [168, 6, 197, 195, 5, 4, 1, 2, 98, 327, 326, 129, 358, 331, 294, 278, 279, 344, 440, 45, 220, 115];
     const RING_LEFT_BROW = [55, 65, 52, 53, 46, 105, 66, 107];
     const RING_RIGHT_BROW = [285, 295, 282, 283, 276, 334, 296, 336];
     const RING_LEFT_EYE = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246];
@@ -652,6 +656,26 @@
         return pts.length >= 3 ? convexHull(pts) : [];
     }
 
+    // Giro estimado con la punta de la nariz proyectada sobre el ancho de la
+    // cara (234 = mejilla izquierda, 454 = derecha, 1 = punta). De frente la
+    // punta cae en el centro (t≈0.5); en perfil se va a un extremo. En giros
+    // fuertes la malla del lado oculto se aplasta y el filtro deformaba la
+    // mejilla; ahí se desvanece el efecto en vez de estirarlo.
+    function profileFade() {
+        if (!b.lm) return 1;
+        const a = b.lm[234], c = b.lm[454], n = b.lm[1];
+        if (!a || !c || !n) return 1;
+        const dx = c.x - a.x, dy = c.y - a.y;
+        const len2 = dx * dx + dy * dy;
+        if (len2 < 1e-6) return 1;
+        let t = ((n.x - a.x) * dx + (n.y - a.y) * dy) / len2;
+        t = Math.max(0, Math.min(1, t));
+        const yaw = Math.abs(t - 0.5) * 2;
+        // Sin cambios por debajo de 0.7; se apaga suave hasta 0 en 0.95.
+        const k = Math.max(0, Math.min(1, (yaw - 0.7) / 0.25));
+        return 1 - k * k * (3 - 2 * k);
+    }
+
     function buildMaskCanvas() {
         const ctx = b.maskCtx;
         const w = b.maskW, h = b.maskH;
@@ -660,7 +684,14 @@
         if (!b.lm) { b.maskDirty = false; return; }
 
         ctx.fillStyle = '#fff';
-        tracePoly(ctx, expandPoly(hullOf(FACE_OVAL_RING, w, h), 1.02));
+        ctx.globalAlpha = profileFade();
+        // Óvalo y nariz se trazan por separado: al unirlos en un solo casco,
+        // en giros y perfil el hull convexo unía la punta de la nariz con la
+        // mejilla/oreja y estiraba la máscara por zonas sin piel. Dos rellenos
+        // cubren lo mismo de frente pero no deforman el perfil.
+        tracePoly(ctx, expandPoly(hullOf(FACE_OVAL_RING, w, h), 1.015));
+        tracePoly(ctx, expandPoly(hullOf(NOSE_RING, w, h), 1.03));
+        ctx.globalAlpha = 1;
 
         // Excluir cejas y ojos. La boca se deja dentro: si se recorta, el
         // filtro deja un cerco sin suavizar en el filtrum y alrededor de los
