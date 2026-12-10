@@ -70,7 +70,7 @@ facingMode: 'environment', // 'user' or 'environment'
         captureMode: 'photo',
         captureRecording: false,
         captureRecorder: null,
-        captureChunks: [],
+        captureSession: null,
         captureGL: null,
         capture2D: null,
         captureDrawRAF: 0,
@@ -83,8 +83,6 @@ facingMode: 'environment', // 'user' or 'environment'
         captureLastURL: null,
         captureLastKind: null,
         captureLastEntry: null,
-        captureFinalizeToken: 0,
-        captureStopTimer: null,
         captureToastTimer: null
     };
 
@@ -2687,18 +2685,18 @@ facingMode: 'environment', // 'user' or 'environment'
 
     function stopCaptureSession() {
         state.captureStartToken++;
-        state.captureRecordToken++;
+        // Si había una grabación en curso o terminando de volcar, se guarda lo
+        // grabado en vez de descartarlo: el video debe quedar en la galería
+        // aunque el usuario salga de la cámara justo al parar.
+        const session = state.captureSession;
+        if (session) finalizeCaptureSession(session, true);
         if (state.captureRecorder && state.captureRecorder.state !== 'inactive') {
             try { state.captureRecorder.stop(); } catch (e) { /* noop */ }
         }
         state.captureRecorder = null;
-        state.captureChunks = [];
+        state.captureSession = null;
         state.captureRecording = false;
         state.captureRecordingLock = null;
-        if (state.captureStopTimer) {
-            clearTimeout(state.captureStopTimer);
-            state.captureStopTimer = null;
-        }
         if (state.captureRecordTimer) {
             clearInterval(state.captureRecordTimer);
             state.captureRecordTimer = null;
@@ -3190,9 +3188,11 @@ facingMode: 'environment', // 'user' or 'environment'
             });
             if (!blob) throw new Error('No image blob');
             const file = new File([blob], `lensvia-${captureStamp()}.jpg`, { type: 'image/jpeg' });
-            showCapturePreview(file, 'photo');
+            // Guardado directo en la app: sin vista previa a pantalla completa.
             galleryAdd(file, 'photo').then((entry) => {
+                if (!entry) return;
                 state.captureLastEntry = entry;
+                state.captureLastKind = 'photo';
                 updateCaptureThumb();
             });
             showCaptureToast(t('capture.photoDone'), 'success');
@@ -3238,41 +3238,38 @@ facingMode: 'environment', // 'user' or 'environment'
         return tracks.length ? new MediaStream(tracks) : null;
     }
 
-    function finalizeCaptureRecording(recorder, mime, recordToken, fromTimeout) {
-        if (!recorder || recordToken !== state.captureRecordToken) return;
-        if (state.captureFinalizeToken === recordToken) return;
-        const chunks = state.captureChunks;
-        // Si el temporizador de seguridad se agota sin datos, el sistema aún
-        // puede entregar el bloque final en `onstop`; no cerramos la puerta.
-        if (!chunks.length && fromTimeout) {
+    function finalizeCaptureRecording(session, fromTimeout) {
+        if (!session || session.finalized) return;
+        session.finalized = true;
+        if (session.timer) {
+            clearTimeout(session.timer);
+            session.timer = null;
+        }
+        const recorder = session.recorder;
+        // Recoge el último bloque si el recorder sigue activo (red de
+        // seguridad cuando WKWebView no dispara `onstop`).
+        try {
+            if (recorder && recorder.state !== 'inactive') recorder.stop();
+        } catch (e) { /* noop */ }
+
+        if (state.captureSession === session) {
+            state.captureSession = null;
+            state.captureRecorder = null;
             state.captureRecording = false;
             state.captureRecordingLock = null;
-            if (state.captureStopTimer) {
-                clearTimeout(state.captureStopTimer);
-                state.captureStopTimer = null;
-            }
             stopCaptureRecordTimer();
             updateCaptureUI();
-            if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
-            return;
         }
-        state.captureFinalizeToken = recordToken;
-        if (state.captureStopTimer) {
-            clearTimeout(state.captureStopTimer);
-            state.captureStopTimer = null;
-        }
-        state.captureChunks = [];
-        state.captureRecording = false;
-        state.captureRecordingLock = null;
-        stopCaptureRecordTimer();
-        updateCaptureUI();
 
-        if (!chunks.length || state.mode !== 'capture') {
+        const chunks = session.chunks.slice();
+        session.chunks = [];
+
+        if (!chunks.length) {
             if (state.mode === 'capture') showCaptureToast(t('capture.videoError'), 'error');
             return;
         }
 
-        const rawType = recorder.mimeType || mime || 'video/mp4';
+        const rawType = (recorder && recorder.mimeType) || session.mime || 'video/mp4';
         const type = rawType.split(';')[0] || 'video/mp4';
         const blob = new Blob(chunks, { type });
         if (!blob.size) {
@@ -3281,18 +3278,43 @@ facingMode: 'environment', // 'user' or 'environment'
         }
         const ext = /mp4/i.test(type) ? 'mp4' : 'webm';
         const file = new File([blob], `lensvia-${captureStamp()}.${ext}`, { type });
-        showCapturePreview(file, 'video');
-        galleryAdd(file, 'video').then((entry) => {
+        // La captura se guarda directamente en la app: sin pantalla de vista
+        // previa, solo aparece el cuadro a la izquierda con la miniatura.
+        galleryAdd(file, 'video', session.poster).then((entry) => {
+            if (!entry) return;
             state.captureLastEntry = entry;
+            state.captureLastKind = 'video';
             updateCaptureThumb();
         });
-        showCaptureToast(t('capture.videoDone'), 'success');
+        if (state.mode === 'capture') showCaptureToast(t('capture.videoDone'), 'success');
+    }
+
+    function capturePosterThumb() {
+        try {
+            if (!captureCanvas || !captureCanvas.width || !captureCanvas.height) return '';
+            const max = 420;
+            const scale = Math.min(1, max / Math.max(captureCanvas.width, captureCanvas.height));
+            const cw = Math.max(1, Math.round(captureCanvas.width * scale));
+            const ch = Math.max(1, Math.round(captureCanvas.height * scale));
+            const c = document.createElement('canvas');
+            c.width = cw;
+            c.height = ch;
+            c.getContext('2d').drawImage(captureCanvas, 0, 0, cw, ch);
+            return c.toDataURL('image/jpeg', 0.72);
+        } catch (e) {
+            return '';
+        }
     }
 
     function startCaptureRecording() {
-        // No iniciar otra grabación mientras la anterior termina de volcar el
-        // último bloque (el temporizador de parada sigue activo).
-        if (state.captureRecording || state.captureStopTimer) return;
+        if (state.captureRecording) return;
+        // Si la grabación anterior quedó a medias (WKWebView no disparó
+        // onstop), se guarda lo que haya y se libera el estado. Así se puede
+        // volver a grabar al instante, sin esperar temporizadores.
+        const previous = state.captureSession;
+        if (previous && !previous.finalized) {
+            finalizeCaptureRecording(previous, true);
+        }
         if (!state.captureStream || !captureVideo || !captureVideo.videoWidth) {
             showCaptureToast(t('capture.videoError'), 'error');
             return;
@@ -3346,41 +3368,46 @@ facingMode: 'environment', // 'user' or 'environment'
         }
 
         const recordToken = ++state.captureRecordToken;
-        state.captureFinalizeToken = 0;
-        state.captureChunks = [];
         state.captureRecordingLock = null;
 
+        const session = {
+            token: recordToken,
+            recorder,
+            mime,
+            chunks: [],
+            finalized: false,
+            timer: null,
+            poster: ''
+        };
+        // Póster del primer fotograma: así el cuadro de la izquierda muestra
+        // una imagen aunque WebKit no pueda decodificar el video para sacar
+        // la miniatura.
+        try { renderCaptureFrame(); } catch (e) { /* noop */ }
+        session.poster = capturePosterThumb();
+
         recorder.ondataavailable = (event) => {
-            if (recordToken === state.captureRecordToken && event.data && event.data.size) {
-                state.captureChunks.push(event.data);
-            }
+            if (session.finalized) return;
+            if (event.data && event.data.size) session.chunks.push(event.data);
         };
         recorder.onerror = () => {
-            if (recordToken !== state.captureRecordToken) return;
-            state.captureRecordToken++;
-            state.captureRecording = false;
-            state.captureRecordingLock = null;
-            state.captureRecorder = null;
-            if (state.captureStopTimer) {
-                clearTimeout(state.captureStopTimer);
-                state.captureStopTimer = null;
-            }
-            stopCaptureRecordTimer();
-            updateCaptureUI();
-            showCaptureToast(t('capture.videoError'), 'error');
+            if (session.finalized) return;
+            finalizeCaptureRecording(session, true);
         };
-        recorder.onstop = () => finalizeCaptureRecording(recorder, mime, recordToken);
+        recorder.onstop = () => finalizeCaptureRecording(session, false);
 
+        state.captureSession = session;
         state.captureRecorder = recorder;
         state.captureRecording = true;
         try {
-            // Sin timeslice: en WKWebView el bloque completo al detener es más
-            // fiable que los fragmentos de `start(1000)`.
-            recorder.start();
+            // Timeslice de 1 s: en WKWebView los bloques periódicos garantizan
+            // que el video se pueda reconstruir aunque `onstop` no llegue.
+            recorder.start(1000);
         } catch (e) {
             try {
-                recorder.start(1000);
+                recorder.start();
             } catch (e2) {
+                session.finalized = true;
+                state.captureSession = null;
                 state.captureRecording = false;
                 state.captureRecordingLock = null;
                 state.captureRecorder = null;
@@ -3394,28 +3421,30 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     function stopCaptureRecording() {
-        const recorder = state.captureRecorder;
-        if (!recorder) return;
-        // La UI se detiene al instante; el archivo se muestra en cuanto el
+        const session = state.captureSession;
+        if (!session || session.finalized) return;
+        const recorder = session.recorder;
+        // La UI se detiene al instante; el archivo se guarda en cuanto el
         // sistema entrega el último bloque. El temporizador es una red de
         // seguridad por si WKWebView no dispara `onstop`.
         state.captureRecording = false;
         stopCaptureRecordTimer();
         updateCaptureUI();
-        if (state.captureStopTimer) clearTimeout(state.captureStopTimer);
-        const stopToken = state.captureRecordToken;
-        state.captureStopTimer = setTimeout(() => {
-            state.captureStopTimer = null;
-            finalizeCaptureRecording(recorder, recorder.mimeType || pickRecorderMime(), stopToken, true);
-        }, 6000);
+        if (session.timer) clearTimeout(session.timer);
         try {
             if (recorder.state === 'recording') recorder.requestData();
         } catch (e) { /* noop */ }
         try {
             if (recorder.state !== 'inactive') recorder.stop();
-        } catch (e) {
-            finalizeCaptureRecording(recorder, recorder.mimeType || pickRecorderMime(), stopToken, true);
-        }
+        } catch (e) { /* noop */ }
+        session.timer = setTimeout(() => {
+            session.timer = null;
+            try {
+                if (recorder.state !== 'inactive') recorder.stop();
+            } catch (e) { /* noop */ }
+            // Margen corto para que llegue el último `dataavailable`.
+            setTimeout(() => finalizeCaptureRecording(session, true), 350);
+        }, 4000);
     }
 
     function startCaptureRecordTimer() {
@@ -3516,14 +3545,43 @@ facingMode: 'environment', // 'user' or 'environment'
         thumb.classList.add('hidden');
     }
 
-    // La miniatura de la izquierda muestra siempre la última captura guardada
-    // (aunque la app se haya cerrado y vuelto a abrir).
+    // La miniatura de la izquierda muestra la última captura guardada. Para no
+    // cargar todos los blobs de IndexedDB cada vez que se abre la cámara (en
+    // iOS eso puede dejar el visor en negro), se guarda aparte una copia ligera
+    // de la última miniatura en localStorage.
+    const LAST_THUMB_KEY = 'lensvia-last-capture';
+
+    function readLastCaptureThumb() {
+        try {
+            const raw = localStorage.getItem(LAST_THUMB_KEY);
+            if (!raw) return null;
+            const data = JSON.parse(raw);
+            if (data && (data.thumb || data.kind)) return data;
+        } catch (e) { /* noop */ }
+        return null;
+    }
+
+    function saveLastCaptureThumb(entry) {
+        try {
+            if (!entry) {
+                localStorage.removeItem(LAST_THUMB_KEY);
+                return;
+            }
+            localStorage.setItem(LAST_THUMB_KEY, JSON.stringify({
+                id: entry.id,
+                kind: entry.kind,
+                thumb: entry.thumb || ''
+            }));
+        } catch (e) { /* noop */ }
+    }
+
     function updateCaptureThumb() {
         const thumb = $('#capture-gallery');
         if (!thumb) return;
         const latest = gallery.latest;
-        const kind = latest ? latest.kind : state.captureLastKind;
-        const hasMedia = !!(latest || state.captureLastFile);
+        const cached = latest ? null : readLastCaptureThumb();
+        const kind = latest ? latest.kind : (cached ? cached.kind : state.captureLastKind);
+        const hasMedia = !!(latest || cached || state.captureLastFile);
         thumb.innerHTML = '';
         thumb.classList.toggle('hidden', !hasMedia);
         thumb.classList.toggle('is-video', kind === 'video');
@@ -3531,6 +3589,8 @@ facingMode: 'environment', // 'user' or 'environment'
         let src = '';
         if (latest) {
             src = latest.thumb || (latest.kind === 'photo' ? galleryPlayURL(latest) : '');
+        } else if (cached) {
+            src = cached.thumb || '';
         } else if (state.captureLastKind === 'photo') {
             src = state.captureLastURL || '';
         }
@@ -3546,21 +3606,17 @@ facingMode: 'environment', // 'user' or 'environment'
         }
     }
 
-    // Carga la última captura de IndexedDB para que la miniatura siga ahí
-    // después de cerrar y abrir la app.
+    // Al entrar en la cámara solo se pinta la miniatura guardada; los blobs se
+    // leen cuando el usuario abre la galería.
     function refreshCaptureThumb() {
-        return galleryLoad().then(() => updateCaptureThumb()).catch(() => {});
+        updateCaptureThumb();
+        return Promise.resolve();
     }
 
     function reopenCapturePreview() {
         // La miniatura funciona como botón de galería: abre la rejilla con
         // todas las capturas (la última queda arriba a la izquierda).
-        if (gallery.latest || gallery.items.length) {
-            openGallery('app');
-            return;
-        }
-        if (!state.captureLastFile) return;
-        showCapturePreview(state.captureLastFile, state.captureLastKind);
+        openGallery('app');
     }
 
     async function shareMediaFile(file, fallbackURL) {
@@ -3753,7 +3809,7 @@ facingMode: 'environment', // 'user' or 'environment'
         });
     }
 
-    function galleryAdd(file, kind) {
+    function galleryAdd(file, kind, poster) {
         if (!file) return Promise.resolve(null);
         const entry = {
             kind: kind === 'video' ? 'video' : 'photo',
@@ -3761,7 +3817,7 @@ facingMode: 'environment', // 'user' or 'environment'
             type: file.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
             size: file.size || 0,
             createdAt: Date.now(),
-            thumb: '',
+            thumb: poster || '',
             blob: file
         };
         return galleryOpenDB().then((db) => new Promise((resolve, reject) => {
@@ -3773,6 +3829,7 @@ facingMode: 'environment', // 'user' or 'environment'
             entry.id = id;
             gallery.items.unshift(entry);
             gallery.latest = entry;
+            saveLastCaptureThumb(entry);
             if (navigator.storage && navigator.storage.persist) {
                 try {
                     const p = navigator.storage.persist();
@@ -3785,6 +3842,7 @@ facingMode: 'environment', // 'user' or 'environment'
                 if (!thumb || !gallery.items.some((it) => it.id === entry.id)) return;
                 entry.thumb = thumb;
                 galleryPut(entry);
+                if (gallery.latest && gallery.latest.id === entry.id) saveLastCaptureThumb(entry);
                 updateCaptureThumb();
                 const overlay = $('#gallery-overlay');
                 if (overlay && !overlay.classList.contains('hidden')) renderGallery();
@@ -3816,6 +3874,7 @@ facingMode: 'environment', // 'user' or 'environment'
         })).then((items) => {
             gallery.items = items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
             gallery.latest = gallery.items[0] || null;
+            saveLastCaptureThumb(gallery.latest);
             return gallery.items;
         }).catch((e) => {
             console.warn('Gallery load error:', e);
@@ -3838,6 +3897,7 @@ facingMode: 'environment', // 'user' or 'environment'
             if (gallery.latest && gallery.latest.id === id) {
                 gallery.latest = gallery.items[0] || null;
             }
+            saveLastCaptureThumb(gallery.latest);
             const key = 'play-' + id;
             const url = gallery.urls.get(key);
             if (url) {
