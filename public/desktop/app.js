@@ -42,9 +42,9 @@
         vcamCtx: null,
         vcamW: 0,
         vcamH: 0,
-        smooth: 65,
-        glow: 35,
-        sharp: 40,
+        smooth: 55,
+        glow: 25,
+        sharp: 0,
         devices: [],
         connectMode: 'app',
         qrApp: null, urlApp: null,
@@ -2154,7 +2154,15 @@ state.socket.on('peer-joined', (data) => {
 
     function loadSettings() {
         try {
-            return JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
+            const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') || {};
+            // 65/35/40 era el look antiguo por defecto del panel. Se pasa al
+            // mismo look natural que el filtro de captura (55/25/0) sin tocar
+            // los ajustes personalizados.
+            if (s.smooth === 65 && s.glow === 35 && s.sharp === 40) {
+                s.smooth = 55; s.glow = 25; s.sharp = 0;
+                try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) { /* noop */ }
+            }
+            return s;
         } catch (e) {
             return {};
         }

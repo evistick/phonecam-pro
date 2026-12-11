@@ -47,11 +47,13 @@ facingMode: 'environment', // 'user' or 'environment'
         connectTimer: null,
         lastConnState: 'disconnected',
         autoJoinTimer: null,
-        beautyConfig: { on: false, smooth: 85, glow: 62, sharp: 45, faceMode: true },
-        // Filtro independiente del modo foto/video. Así se puede mejorar el
-        // look de la cámara sin tocar la belleza que se transmite al PC.
+        // Mismo look que el filtro de captura (el que ya quedó pulido).
+        beautyConfig: { on: false, smooth: 55, glow: 25, sharp: 0, faceMode: true },
+        // Filtro independiente del modo foto/video.
         captureBeautyConfig: { on: false, smooth: 55, glow: 25, sharp: 0, faceMode: true },
-        // Motor de belleza activo en captura: 'v2' (WebGL2) o 'v1' (fallback).
+        // Motor de belleza activo: 'v2' (WebGL2) o 'v1' (fallback).
+        beautyEngine: null,
+        beautyStarting: false,
         captureBeautyEngine: null,
 
         // Main menu / screens: 'menu' | 'scan' | 'capture'
@@ -891,7 +893,7 @@ facingMode: 'environment', // 'user' or 'environment'
         }
 
         if (state.beautyOn) {
-            try { LensviaBeauty.stop(); } catch (e) { /* noop */ }
+            try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
             state.beautyOn = false;
         }
         if (state.rawVideoTrack) {
@@ -1533,7 +1535,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
         const beautyReset = state.beautyOn;
         if (beautyReset) {
-            const rawV = LensviaBeauty.stop();
+            const rawV = stopLiveBeautyEngine();
             if (rawV && rawV.readyState !== 'ended') rawV.stop();
             state.beautyOn = false;
         }
@@ -1584,13 +1586,32 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // ─── On-device Beauty (iPhone) ──────────────────────────
+    function stopLiveBeautyEngine() {
+        let rawV = null;
+        if (state.beautyEngine === 'v2') {
+            try { rawV = window.LensviaBeauty2 && LensviaBeauty2.stop(); } catch (e) { /* noop */ }
+        } else if (state.beautyEngine === 'v1') {
+            try { rawV = LensviaBeauty.stop(); } catch (e) { /* noop */ }
+        }
+        state.beautyEngine = null;
+        return rawV || null;
+    }
+
+    function configureLiveBeautyEngine(cfg) {
+        try {
+            if (state.beautyEngine === 'v2') LensviaBeauty2.configure(cfg);
+            else if (state.beautyEngine === 'v1') LensviaBeauty.configure(cfg);
+        } catch (e) { /* noop */ }
+    }
+
     async function startBeauty() {
-        if (state.beautyOn || !state.stream) return;
+        if (state.beautyOn || state.beautyStarting || !state.stream) return;
+        state.beautyStarting = true;
         const rawStream = state.stream;
         const rawV = rawStream.getVideoTracks()[0];
-        if (!rawV) return;
+        if (!rawV) { state.beautyStarting = false; return; }
         const cfg = state.beautyConfig;
-        const track = await LensviaBeauty.start({
+        const opts = {
             rawStream: rawStream,
             fps: Math.min(60, state.currentFPS),
             vendorBase: 'vendor/mediapipe/',
@@ -1598,13 +1619,60 @@ facingMode: 'environment', // 'user' or 'environment'
             glow: cfg.glow,
             sharp: cfg.sharp,
             faceMode: cfg.faceMode
-        });
-        if (!track) return;
+        };
+        let track = null;
+        let engine = null;
+        // Mismo motor WebGL2 y mismo look que el filtro de captura que ya
+        // quedó pulido (máscara estable, nariz/mejillas naturales).
+        if (window.LensviaBeauty2) {
+            try {
+                track = await LensviaBeauty2.start(opts);
+                if (track) engine = 'v2';
+            } catch (e) {
+                console.warn('Live beauty v2 failed:', e);
+                track = null;
+            }
+        }
+        // Red de seguridad: motor anterior si WebGL2 no está disponible.
+        if (!track && state.beautyConfig.on && window.LensviaBeauty) {
+            try {
+                track = await LensviaBeauty.start(opts);
+                if (track) engine = 'v1';
+            } catch (e) {
+                console.warn('Live beauty v1 failed:', e);
+                track = null;
+            }
+        }
+        // Si el detector no cargó o se salió del modo cámara mientras cargaba,
+        // se detiene el track procesado para no reactivar una sesión cerrada.
+        if (track && (state.stream !== rawStream || !state.beautyConfig.on)) {
+            try {
+                if (engine === 'v2') LensviaBeauty2.stop();
+                else if (engine === 'v1') LensviaBeauty.stop();
+            } catch (e) { /* noop */ }
+            track = null;
+            engine = null;
+        }
+        if (!track) {
+            state.beautyEngine = null;
+            state.beautyStarting = false;
+            // Si se descartó el arranque por un cambio de cámara o de sesión
+            // mientras cargaba el detector, se reintenta con el stream actual.
+            if (state.beautyConfig.on && state.stream && state.stream !== rawStream) {
+                setTimeout(() => { startBeauty(); }, 0);
+            }
+            return;
+        }
         const audioTracks = rawStream.getAudioTracks();
         state.rawVideoTrack = rawV;
-        rawStream.removeTrack(rawV);
+        state.beautyEngine = engine;
+        // Por si llegó un ajuste del PC mientras cargaba el detector.
+        configureLiveBeautyEngine(state.beautyConfig);
+        // No se quita el track crudo de rawStream: el motor lo usa como
+        // fuente interna. El <video> local y WebRTC pasan al track procesado.
         state.stream = new MediaStream([track, ...audioTracks]);
         state.beautyOn = true;
+        state.beautyStarting = false;
         localVideo.srcObject = state.stream;
         for (const rtc of Object.values(state.rtcs)) {
             if (rtc && rtc.peerConnection) await rtc.replaceVideoTrack(track);
@@ -1615,7 +1683,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (!state.beautyOn) return;
         const processedStream = state.stream;
         const audioTracks = processedStream ? processedStream.getAudioTracks() : [];
-        const rawV = LensviaBeauty.stop();
+        const rawV = stopLiveBeautyEngine() || state.rawVideoTrack;
         state.rawVideoTrack = rawV || state.rawVideoTrack;
         state.beautyOn = false;
         state.stream = new MediaStream([...(rawV ? [rawV] : []), ...audioTracks]);
@@ -1639,6 +1707,12 @@ facingMode: 'environment', // 'user' or 'environment'
             if (!raw) return;
             const saved = JSON.parse(raw);
             if (!saved || typeof saved !== 'object') return;
+            // 85/62/45 era el look antiguo (efecto máscara). Si nadie lo
+            // cambió, se usa el mismo look natural que el filtro de captura.
+            if (saved.smooth === 85 && saved.glow === 62 && saved.sharp === 45) {
+                localStorage.removeItem(BEAUTY_CFG_KEY);
+                return;
+            }
             state.beautyConfig.smooth = clampBeautyValue(saved.smooth, state.beautyConfig.smooth);
             state.beautyConfig.glow = clampBeautyValue(saved.glow, state.beautyConfig.glow);
             state.beautyConfig.sharp = clampBeautyValue(saved.sharp, state.beautyConfig.sharp);
@@ -1708,7 +1782,7 @@ facingMode: 'environment', // 'user' or 'environment'
         } else if (!cfg.on && state.beautyOn) {
             stopBeauty();
         } else if (state.beautyOn) {
-            LensviaBeauty.configure(state.beautyConfig);
+            configureLiveBeautyEngine(state.beautyConfig);
         }
         syncFilterSheet();
     }
@@ -1736,7 +1810,7 @@ facingMode: 'environment', // 'user' or 'environment'
             syncBeautyUI();
             updateCaptureBeautyUI();
         }
-        try { LensviaBeauty.configure(state.beautyConfig); } catch (e) { /* noop */ }
+        configureLiveBeautyEngine(state.beautyConfig);
         if (!state.beautyOn) {
             startBeauty();
         }
@@ -5073,7 +5147,7 @@ facingMode: 'environment', // 'user' or 'environment'
         if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
         Object.values(state.rtcs).forEach(rtc => rtc.close());
         if (state.socket) state.socket.disconnect();
-        if (state.beautyOn) { try { LensviaBeauty.stop(); } catch (e) { /* noop */ } state.beautyOn = false; }
+        if (state.beautyOn) { try { stopLiveBeautyEngine(); } catch (e) { /* noop */ } state.beautyOn = false; }
         if (state.rawVideoTrack) { try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ } state.rawVideoTrack = null; }
         if (state.stream) state.stream.getTracks().forEach(t => t.stop());
         if (state.audioContext) state.audioContext.close();
