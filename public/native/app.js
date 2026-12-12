@@ -3542,7 +3542,15 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         try {
             const AC = window.AudioContext || window.webkitAudioContext;
             if (!AC) return null;
-            const ctx = new AC();
+            let ctx = null;
+            // 48 kHz es la frecuencia nativa del AAC del iPhone; así el audio
+            // del micrófono y el encoder comparten muestreo.
+            try {
+                ctx = new AC({ sampleRate: 48000, latencyHint: 'interactive' });
+            } catch (e) {
+                ctx = null;
+            }
+            if (!ctx) ctx = new AC();
             // Safari exige reanudar el contexto dentro del gesto del usuario
             // (el toque de grabar); si no, el gráfico no produce muestras.
             try { ctx.resume(); } catch (e) { /* noop */ }
@@ -3557,17 +3565,150 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         try { if (ctx.state !== 'closed') ctx.close(); } catch (e) { /* noop */ }
     }
 
+    async function ensureCaptureAudioTrack() {
+        const raw = state.captureRawStream || state.captureStream;
+        if (!raw || !raw.getAudioTracks) return null;
+        let track = raw.getAudioTracks().find((t) => t.readyState === 'live');
+        if (track) {
+            try { track.enabled = true; } catch (e) { /* noop */ }
+            return track;
+        }
+        // Si al abrir la cámara el micrófono no entró (o iOS detuvo la pista),
+        // se pide solo el micrófono para que el clip no se quede mudo.
+        raw.getAudioTracks().forEach((t) => {
+            try { raw.removeTrack(t); } catch (e) { /* noop */ }
+            try { t.stop(); } catch (e) { /* noop */ }
+        });
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
+        try {
+            const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+            track = mic.getAudioTracks()[0];
+            if (!track) return null;
+            try { raw.addTrack(track); } catch (e) { /* noop */ }
+            return track;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function audioDataToMono(data) {
+        const frames = data && data.numberOfFrames ? data.numberOfFrames : 0;
+        const channels = data && data.numberOfChannels ? data.numberOfChannels : 1;
+        if (!frames) return null;
+        const out = new Float32Array(frames);
+        if (data.format === 'f32-planar') {
+            try {
+                data.copyTo(out, { planeIndex: 0, format: 'f32-planar' });
+                return out;
+            } catch (e) { /* mezcla manual */ }
+            try {
+                const plane = new Float32Array(frames);
+                for (let c = 0; c < channels; c++) {
+                    data.copyTo(plane, { planeIndex: c, format: 'f32-planar' });
+                    for (let i = 0; i < frames; i++) out[i] += plane[i] / channels;
+                }
+                return out;
+            } catch (e) { /* sigue abajo */ }
+        }
+        try {
+            const tmp = new Float32Array(frames * channels);
+            data.copyTo(tmp);
+            for (let i = 0; i < frames; i++) out[i] = tmp[i * channels];
+            return out;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function pcmPeak(pcm) {
+        if (!pcm || !pcm.length) return 0;
+        let peak = 0;
+        for (let i = 0; i < pcm.length; i++) {
+            const value = pcm[i] < 0 ? -pcm[i] : pcm[i];
+            if (value > peak) peak = value;
+        }
+        return peak;
+    }
+
+    function audioConfigSupported(config) {
+        if (typeof window.AudioEncoder !== 'function') return Promise.resolve(false);
+        if (typeof window.AudioEncoder.isConfigSupported !== 'function') return Promise.resolve(false);
+        return window.AudioEncoder.isConfigSupported(config).then(
+            (support) => !!(support && support.supported),
+            () => false
+        );
+    }
+
     async function prepareCaptureAudio(session) {
         const fail = (reason) => {
             if (session) session.audioError = reason;
             return null;
         };
-        const ctx = session.audioContext;
-        const raw = state.captureRawStream || state.captureStream;
-        const track = raw && raw.getAudioTracks ? raw.getAudioTracks()[0] : null;
-        if (!ctx) return fail('context');
-        if (!track || track.readyState !== 'live') return fail('track');
+        const track = await ensureCaptureAudioTrack();
+        if (!track) return fail('track');
         if (typeof window.AudioEncoder !== 'function') return fail('encoder');
+
+        // Vía preferente: MediaStreamTrackProcessor entrega AudioData ya
+        // listo para AAC, sin AudioContext ni worklets. En WKWebView es la
+        // ruta más fiable (iOS 18+).
+        if (typeof window.MediaStreamTrackProcessor === 'function') {
+            let reader = null;
+            let processor = null;
+            try {
+                processor = new window.MediaStreamTrackProcessor({ track: track });
+                reader = processor.readable.getReader();
+                const first = await withTimeout(reader.read(), 900);
+                const data = first && first.value;
+                if (data) {
+                    const sampleRate = Math.round(data.sampleRate) || 0;
+                    const pcm = audioDataToMono(data);
+                    try { data.close(); } catch (e) { /* noop */ }
+                    if (sampleRate && AAC_SAMPLE_RATES.indexOf(sampleRate) !== -1 && pcm && pcm.length) {
+                        const config = {
+                            codec: 'mp4a.40.2',
+                            sampleRate: sampleRate,
+                            numberOfChannels: 1,
+                            bitrate: 128000
+                        };
+                        if (await audioConfigSupported(config) && await probeCaptureAudioEncoder(config, pcm)) {
+                            closeCaptureAudioContext(session.audioContext);
+                            session.audioContext = null;
+                            session.audioError = '';
+                            return {
+                                mode: 'track',
+                                track: track,
+                                sampleRate: sampleRate,
+                                config: config,
+                                reader: reader,
+                                processor: processor,
+                                firstPcm: pcm,
+                                onPcm: null
+                            };
+                        }
+                        if (!session.audioError) session.audioError = 'aac-empty';
+                    } else if (!session.audioError) {
+                        session.audioError = 'rate:' + sampleRate;
+                    }
+                } else if (!session.audioError) {
+                    session.audioError = 'stream-empty';
+                }
+            } catch (e) {
+                if (!session.audioError) session.audioError = 'stream:' + ((e && e.message) || e);
+            }
+            try { if (reader) reader.cancel(); } catch (e) { /* noop */ }
+            processor = null;
+        }
+
+        return prepareCaptureAudioGraph(session, track);
+    }
+
+    async function prepareCaptureAudioGraph(session, track) {
+        const fail = (reason) => {
+            if (session) session.audioError = reason;
+            return null;
+        };
+        const ctx = session.audioContext;
+        if (!ctx) return fail('context');
         const sampleRate = Math.round(ctx.sampleRate) || 48000;
         if (AAC_SAMPLE_RATES.indexOf(sampleRate) === -1) return fail('rate:' + sampleRate);
         const config = {
@@ -3576,13 +3717,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             numberOfChannels: 1,
             bitrate: 128000
         };
-        try {
-            if (typeof window.AudioEncoder.isConfigSupported !== 'function') return fail('no-isConfigSupported');
-            const support = await window.AudioEncoder.isConfigSupported(config);
-            if (!support || !support.supported) return fail('unsupported');
-        } catch (e) {
-            return fail('support:' + ((e && e.message) || e));
-        }
+        if (!await audioConfigSupported(config)) return fail('unsupported');
 
         let source = null;
         let node = null;
@@ -3657,14 +3792,12 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         }
         audio.node = node;
 
-        if (ctx.state === 'suspended') {
-            // resume() puede quedarse pendiente si el navegador no concede el
-            // gesto; sin límite, la grabación nunca arrancaría.
+        if (ctx.state !== 'running') {
+            // En iOS el estado también puede ser "interrupted"; sin reanudar,
+            // el gráfico no produce muestras y el clip saldría sin audio.
             try { await withTimeout(ctx.resume(), 500); } catch (e) { /* noop */ }
         }
-        // Espera la primera muestra real (~3 ms): si el contexto quedó
-        // suspendido no habrá audio y el MP4 se graba solo con video.
-        const firstPcm = await new Promise((resolve) => {
+        const waitForPcm = (ms) => new Promise((resolve) => {
             let settled = false;
             const done = (value) => {
                 if (settled) return;
@@ -3673,11 +3806,18 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
                 audio.onPcm = null;
                 resolve(value);
             };
-            const timer = setTimeout(() => done(null), 900);
+            const timer = setTimeout(() => done(null), ms);
             audio.onPcm = (pcm) => {
                 if (pcm && pcm.length) done(pcm);
             };
         });
+        // Espera la primera muestra real: si el contexto quedó suspendido no
+        // habrá audio y el MP4 se graba solo con video.
+        let firstPcm = await waitForPcm(900);
+        if (!firstPcm) {
+            try { await withTimeout(ctx.resume(), 400); } catch (e) { /* noop */ }
+            firstPcm = await waitForPcm(700);
+        }
         if (!firstPcm) {
             try { node.disconnect(); } catch (e) { /* noop */ }
             try { source.disconnect(); } catch (e) { /* noop */ }
@@ -3692,6 +3832,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             return fail('aac-empty');
         }
         audio.firstPcm = firstPcm;
+        session.audioError = '';
         return audio;
     }
 
@@ -3734,22 +3875,8 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         });
     }
 
-    function startCaptureAudioSession(session, audio) {
-        const encoder = new window.AudioEncoder({
-            output: (chunk) => {
-                if (!session.muxer) return;
-                try {
-                    // Sin meta: mp4-muxer sintetiza el AudioSpecificConfig
-                    // AAC-LC que iOS y QuickTime necesitan para que suene.
-                    session.muxer.addAudioChunk(chunk);
-                    session.audioEncoded++;
-                } catch (e) {
-                    session.error = String((e && e.message) || e);
-                }
-            },
-            error: (e) => { session.error = String((e && e.message) || e); }
-        });
-        encoder.configure(audio.config);
+    function startCaptureAudioSession(session, audio, encoder) {
+        if (!audio || !encoder) return false;
         session.audioSession = audio;
         session.audioEncoder = encoder;
         session.audioQueue = [];
@@ -3757,10 +3884,13 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         session.audioFramesSent = 0;
         session.audioTimestampUs = null;
         session.audioSampleRate = audio.sampleRate;
+        session.audioMuxTimestampUs = 0;
+        session.audioPeak = 0;
         // La primera muestra se capturó justo antes de arrancar el video:
         // se usa como origen de tiempos para que audio e imagen coincidan.
         if (audio.firstPcm && audio.firstPcm.length) {
             session.audioTimestampUs = 0;
+            session.audioPeak = pcmPeak(audio.firstPcm);
             session.audioQueue.push(audio.firstPcm);
             session.audioQueuedFrames = audio.firstPcm.length;
             while (session.audioQueuedFrames >= AUDIO_CHUNK_FRAMES) {
@@ -3778,6 +3908,50 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
                 encodeCaptureAudioChunk(session, AUDIO_CHUNK_FRAMES);
             }
         };
+        if (audio.mode === 'track') pumpCaptureAudioTrack(session, audio);
+        return true;
+    }
+
+    // AAC-LC usa tramas de 1024 muestras. Safari no rellena `duration` en los
+    // EncodedAudioChunk (el sample buffer de CoreMedia llega sin duración), y
+    // mp4-muxer lanza un error si la duración no es un número: sin este
+    // cálculo el MP4 se quedaba con la pista de audio vacía y sin sonido.
+    function muxCaptureAudioChunk(session, chunk) {
+        if (!chunk || !chunk.byteLength) return;
+        try {
+            const sampleRate = session.audioSampleRate || 48000;
+            const frameDurationUs = 1024 * 1000000 / sampleRate;
+            const data = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(data);
+            const type = chunk.type === 'delta' ? 'delta' : 'key';
+            const timestamp = session.audioMuxTimestampUs || 0;
+            session.muxer.addAudioChunkRaw(data, type, timestamp, frameDurationUs);
+            session.audioMuxTimestampUs = timestamp + frameDurationUs;
+            session.audioEncoded++;
+            if (!session.audioError) session.audioError = '';
+        } catch (e) {
+            session.audioError = 'mux:' + ((e && e.message) || e);
+            session.error = String((e && e.message) || e);
+        }
+    }
+
+    async function pumpCaptureAudioTrack(session, audio) {
+        const reader = audio.reader;
+        if (!reader) return;
+        while (!session.finalized) {
+            let result = null;
+            try {
+                result = await reader.read();
+            } catch (e) {
+                break;
+            }
+            if (!result || result.done) break;
+            const data = result.value;
+            if (!data) continue;
+            const pcm = audioDataToMono(data);
+            try { data.close(); } catch (e) { /* noop */ }
+            if (pcm && pcm.length && audio.onPcm && !session.finalized) audio.onPcm(pcm);
+        }
     }
 
     function encodeCaptureAudioChunk(session, frames) {
@@ -3795,6 +3969,8 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             else session.audioQueue[0] = chunk.subarray(take);
         }
         session.audioQueuedFrames -= frames;
+        const peak = pcmPeak(data);
+        if (peak > (session.audioPeak || 0)) session.audioPeak = peak;
         try {
             const ts = Math.round(session.audioTimestampUs || 0)
                 + Math.round(session.audioFramesSent / session.audioSampleRate * 1000000);
@@ -3817,6 +3993,11 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
     function detachCaptureAudio(audio) {
         if (!audio) return;
         audio.onPcm = null;
+        if (audio.reader) {
+            try { audio.reader.cancel(); } catch (e) { /* noop */ }
+            audio.reader = null;
+        }
+        audio.processor = null;
         try {
             if (audio.node) {
                 if (audio.node.port) audio.node.port.onmessage = null;
@@ -3888,11 +4069,37 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             // Micrófono en el mismo MP4. Si el encoder AAC no está disponible
             // en este dispositivo, el clip se graba solo con video.
             const audio = await prepareCaptureAudio(session);
-            if (session.finalized || !session.audioContext) {
+            if (session.finalized) {
                 detachCaptureAudio(audio);
                 closeCaptureAudioContext(session.audioContext);
                 session.audioContext = null;
                 return false;
+            }
+
+            // El encoder de audio se configura antes de crear el muxer: si
+            // falla, el MP4 se declara sin pista de audio (una pista vacía
+            // dejaría el archivo sin sonido y con metadatos rotos).
+            let audioEncoder = null;
+            if (audio) {
+                try {
+                    audioEncoder = new window.AudioEncoder({
+                        output: (chunk) => {
+                            if (!session.muxer) return;
+                            muxCaptureAudioChunk(session, chunk);
+                        },
+                        error: (e) => {
+                            session.audioError = 'encoder:' + ((e && e.message) || e);
+                            session.error = String((e && e.message) || e);
+                        }
+                    });
+                    audioEncoder.configure(audio.config);
+                } catch (e) {
+                    session.audioError = 'encoder:' + ((e && e.message) || e);
+                    try { if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close(); } catch (e2) { /* noop */ }
+                    audioEncoder = null;
+                    detachCaptureAudio(audio);
+                    disposeCaptureAudio(session);
+                }
             }
 
             let muxer = null;
@@ -3904,7 +4111,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
                     fastStart: 'in-memory',
                     firstTimestampBehavior: 'cross-track-offset'
                 };
-                if (audio) {
+                if (audio && audioEncoder) {
                     muxerOptions.audio = {
                         codec: 'aac',
                         numberOfChannels: audio.config.numberOfChannels,
@@ -3927,6 +4134,8 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             } catch (e) {
                 console.warn('WebCodecs recorder unavailable:', e);
                 try { if (encoder) encoder.close(); } catch (e2) { /* noop */ }
+                try { if (audioEncoder) audioEncoder.close(); } catch (e2) { /* noop */ }
+                detachCaptureAudio(audio);
                 disposeCaptureAudio(session);
                 return false;
             }
@@ -3951,7 +4160,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             session.recordWidth = width;
             session.recordHeight = height;
             session.startedAt = performance.now();
-            if (audio) startCaptureAudioSession(session, audio);
+            if (audio && audioEncoder) startCaptureAudioSession(session, audio, audioEncoder);
             session.lastFrameTs = 0;
             session.frameCount = 0;
             session.frameTimer = setInterval(() => encodeCaptureFrame(session), 1000 / 30);
@@ -4020,6 +4229,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         }
         session.encoder = null;
         session.muxer = null;
+        const audioOk = session.audioEncoded > 0 && (session.audioPeak || 0) > 0.0005;
         saveCaptureDiagnostics({
             engine: 'webcodecs',
             codec: session.codec || '',
@@ -4028,6 +4238,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             encoded: session.encodedChunks,
             audio: session.audioEncoded || 0,
             audioError: session.audioError || '',
+            peak: Number(session.audioPeak) || 0,
             bytes: blob ? blob.size : 0,
             error: session.error || '',
             at: Date.now()
@@ -4037,13 +4248,20 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             return;
         }
         const file = new File([blob], `lensvia-${captureStamp()}.mp4`, { type: 'video/mp4' });
-        galleryAdd(file, 'video', session.poster).then((entry) => {
+        galleryAdd(file, 'video', session.poster, {
+            audio: session.audioEncoded || 0,
+            audioError: session.audioError || '',
+            peak: Number(session.audioPeak) || 0
+        }).then((entry) => {
             if (!entry) return;
             state.captureLastEntry = entry;
             state.captureLastKind = 'video';
             updateCaptureThumb();
         });
-        if (state.mode === 'capture') showCaptureToast(t('capture.videoDone'), 'success');
+        if (state.mode === 'capture') {
+            if (audioOk) showCaptureToast(t('capture.videoDone'), 'success');
+            else showCaptureToast(t('capture.noAudio'), 'error');
+        }
     }
 
     // ─── Motor MediaRecorder (respaldo) ─────────────────────
@@ -4249,6 +4467,8 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             audioFramesSent: 0,
             audioTimestampUs: null,
             audioSampleRate: 0,
+            audioMuxTimestampUs: 0,
+            audioPeak: 0,
             audioEncoded: 0,
             audioError: '',
             poster: capturePosterThumb()
@@ -4689,7 +4909,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         });
     }
 
-    function galleryAdd(file, kind, poster) {
+    function galleryAdd(file, kind, poster, info) {
         if (!file) return Promise.resolve(null);
         const entry = {
             kind: kind === 'video' ? 'video' : 'photo',
@@ -4700,6 +4920,9 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             thumb: poster || '',
             blob: file
         };
+        if (info && typeof info.audio === 'number') entry.audio = info.audio;
+        if (info && info.audioError) entry.audioError = info.audioError;
+        if (info && typeof info.peak === 'number') entry.peak = info.peak;
         return galleryOpenDB().then((db) => new Promise((resolve, reject) => {
             const tx = db.transaction(GALLERY_STORE, 'readwrite');
             const req = tx.objectStore(GALLERY_STORE).add(entry);
@@ -4914,6 +5137,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
 
         const url = source === 'phone' ? entry.url : galleryPlayURL(entry);
         if (entry.kind === 'video') {
+            try { video.muted = false; video.volume = 1; } catch (e) { /* noop */ }
             video.src = url;
             video.classList.remove('hidden');
             try { video.load(); } catch (e) { /* noop */ }
@@ -4935,11 +5159,24 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         const title = $('#gallery-viewer-title');
         if (title) title.textContent = cur.entry.kind === 'video' ? t('capture.video') : t('capture.photo');
         const size = cur.source === 'phone' ? (cur.entry.file && cur.entry.file.size) : cur.entry.size;
-        meta.textContent = [
+        const parts = [
             cur.entry.kind === 'video' ? t('capture.video') : t('capture.photo'),
-            formatGallerySize(size || 0),
-            t('gallery.shareHint')
-        ].filter(Boolean).join(' · ');
+            formatGallerySize(size || 0)
+        ];
+        if (cur.entry.kind === 'video' && typeof cur.entry.audio === 'number') {
+            const audible = cur.entry.audio > 0
+                && (typeof cur.entry.peak !== 'number' || cur.entry.peak > 0.0005);
+            if (audible) {
+                parts.push(t('capture.audioOn'));
+            } else {
+                const reason = cur.entry.audio > 0
+                    ? 'silent'
+                    : (cur.entry.audioError || '');
+                parts.push(t('capture.audioOff') + (reason ? ': ' + reason : ''));
+            }
+        }
+        parts.push(t('gallery.shareHint'));
+        meta.textContent = parts.filter(Boolean).join(' · ');
     }
 
     function closeGalleryViewer() {
