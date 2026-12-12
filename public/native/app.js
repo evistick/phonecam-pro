@@ -234,10 +234,6 @@ facingMode: 'environment', // 'user' or 'environment'
         if (homeBeauty) homeBeauty.addEventListener('click', toggleMenuBeauty);
         const quickQr = $('#quick-qr');
         if (quickQr) quickQr.addEventListener('click', openQrScanner);
-        const quickBeauty = $('#quick-beauty');
-        if (quickBeauty) quickBeauty.addEventListener('click', toggleMenuBeauty);
-        const quickSettings = $('#quick-settings');
-        if (quickSettings) quickSettings.addEventListener('click', () => setMenuTab('settings'));
 
         // Herramientas nuevas
         const featureFilter = $('#feature-filter');
@@ -2829,14 +2825,28 @@ facingMode: 'environment', // 'user' or 'environment'
                         width: { ideal: 1280 },
                         height: { ideal: 720 },
                         frameRate: wantVideo ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 }
-                    }
+                    },
+                    // Reintento con micrófono: el clip debe tener sonido.
+                    audio: true
                 });
             } catch (e2) {
-                console.error('Capture camera error:', e2);
-                if (token === state.captureStartToken && state.mode === 'capture') {
-                    showCaptureToast(t('capture.noCamera'), 'error');
+                // Último recurso: sin micrófono, para que la cámara funcione.
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode: state.captureFacing,
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 },
+                            frameRate: wantVideo ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 }
+                        }
+                    });
+                } catch (e3) {
+                    console.error('Capture camera error:', e3);
+                    if (token === state.captureStartToken && state.mode === 'capture') {
+                        showCaptureToast(t('capture.noCamera'), 'error');
+                    }
+                    return;
                 }
-                return;
             }
         }
 
@@ -3485,6 +3495,386 @@ facingMode: 'environment', // 'user' or 'environment'
         return null;
     }
 
+    // ─── Audio del clip (WebCodecs) ─────────────────────────
+    // En iPhone el video se codifica con VideoEncoder + mp4-muxer. Para que el
+    // clip tenga sonido hay que codificar también el micrófono (AAC) y añadir
+    // la pista al mismo MP4: MediaRecorder no es fiable en WKWebView.
+    const AUDIO_WORKLET_SRC = `
+class LensviaPcmTap extends AudioWorkletProcessor {
+    constructor() {
+        super();
+        this.buffer = new Float32Array(1024);
+        this.filled = 0;
+    }
+    process(inputs) {
+        const input = inputs[0];
+        if (!input || !input.length || !input[0] || !input[0].length) return true;
+        const frames = input[0].length;
+        const channels = input.length;
+        for (let i = 0; i < frames; i++) {
+            let sample = 0;
+            for (let c = 0; c < channels; c++) sample += input[c][i];
+            if (channels > 1) sample /= channels;
+            this.buffer[this.filled++] = sample;
+            if (this.filled === this.buffer.length) {
+                const out = this.buffer;
+                this.port.postMessage(out, [out.buffer]);
+                this.buffer = new Float32Array(1024);
+                this.filled = 0;
+            }
+        }
+        return true;
+    }
+}
+registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
+`;
+    const AAC_SAMPLE_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+    const AUDIO_CHUNK_FRAMES = 1024;
+
+    function withTimeout(promise, ms) {
+        return Promise.race([
+            promise,
+            new Promise((resolve, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+        ]);
+    }
+
+    function createCaptureAudioContext() {
+        try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            const ctx = new AC();
+            // Safari exige reanudar el contexto dentro del gesto del usuario
+            // (el toque de grabar); si no, el gráfico no produce muestras.
+            try { ctx.resume(); } catch (e) { /* noop */ }
+            return ctx;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function closeCaptureAudioContext(ctx) {
+        if (!ctx) return;
+        try { if (ctx.state !== 'closed') ctx.close(); } catch (e) { /* noop */ }
+    }
+
+    async function prepareCaptureAudio(session) {
+        const fail = (reason) => {
+            if (session) session.audioError = reason;
+            return null;
+        };
+        const ctx = session.audioContext;
+        const raw = state.captureRawStream || state.captureStream;
+        const track = raw && raw.getAudioTracks ? raw.getAudioTracks()[0] : null;
+        if (!ctx) return fail('context');
+        if (!track || track.readyState !== 'live') return fail('track');
+        if (typeof window.AudioEncoder !== 'function') return fail('encoder');
+        const sampleRate = Math.round(ctx.sampleRate) || 48000;
+        if (AAC_SAMPLE_RATES.indexOf(sampleRate) === -1) return fail('rate:' + sampleRate);
+        const config = {
+            codec: 'mp4a.40.2',
+            sampleRate: sampleRate,
+            numberOfChannels: 1,
+            bitrate: 128000
+        };
+        try {
+            if (typeof window.AudioEncoder.isConfigSupported !== 'function') return fail('no-isConfigSupported');
+            const support = await window.AudioEncoder.isConfigSupported(config);
+            if (!support || !support.supported) return fail('unsupported');
+        } catch (e) {
+            return fail('support:' + ((e && e.message) || e));
+        }
+
+        let source = null;
+        let node = null;
+        let mute = null;
+        try {
+            source = ctx.createMediaStreamSource(new MediaStream([track]));
+            // El nodo tiene que llegar a destination para que el navegador lo
+            // procese; con gain 0 el micrófono no se realimenta al altavoz.
+            mute = ctx.createGain();
+            mute.gain.value = 0;
+            mute.connect(ctx.destination);
+        } catch (e) {
+            return fail('graph:' + ((e && e.message) || e));
+        }
+
+        const audio = {
+            ctx: ctx,
+            track: track,
+            sampleRate: sampleRate,
+            config: config,
+            source: source,
+            node: null,
+            mute: mute,
+            onPcm: null,
+            firstPcm: null
+        };
+
+        // Preferencia: AudioWorklet. Si el sistema no deja cargarlo (algunos
+        // WKWebView), se usa ScriptProcessor, que existe en todas partes.
+        const workletReady = !!(ctx.audioWorklet && typeof window.AudioWorkletNode === 'function');
+        if (workletReady) {
+            const moduleUrl = URL.createObjectURL(new Blob([AUDIO_WORKLET_SRC], { type: 'application/javascript' }));
+            try {
+                await withTimeout(ctx.audioWorklet.addModule(moduleUrl), 1200);
+                node = new window.AudioWorkletNode(ctx, 'lensvia-pcm-tap', {
+                    numberOfInputs: 1,
+                    numberOfOutputs: 1,
+                    channelCount: 1,
+                    channelCountMode: 'explicit'
+                });
+                node.port.onmessage = (event) => {
+                    if (audio.onPcm) audio.onPcm(event.data);
+                };
+                source.connect(node);
+                node.connect(mute);
+            } catch (e) {
+                node = null;
+            } finally {
+                try { URL.revokeObjectURL(moduleUrl); } catch (e) { /* noop */ }
+            }
+        }
+        if (!node) {
+            try {
+                node = ctx.createScriptProcessor(2048, 1, 1);
+                if (!node) throw new Error('missing');
+                node.onaudioprocess = (event) => {
+                    const channel = event.inputBuffer.getChannelData(0);
+                    if (!channel || !channel.length) return;
+                    if (!audio.onPcm) return;
+                    const copy = new Float32Array(channel.length);
+                    copy.set(channel);
+                    audio.onPcm(copy);
+                };
+                source.connect(node);
+                node.connect(mute);
+            } catch (e) {
+                try { if (node) node.disconnect(); } catch (e2) { /* noop */ }
+                try { source.disconnect(); } catch (e2) { /* noop */ }
+                try { mute.disconnect(); } catch (e2) { /* noop */ }
+                return fail('tap:' + ((e && e.message) || e));
+            }
+        }
+        audio.node = node;
+
+        if (ctx.state === 'suspended') {
+            // resume() puede quedarse pendiente si el navegador no concede el
+            // gesto; sin límite, la grabación nunca arrancaría.
+            try { await withTimeout(ctx.resume(), 500); } catch (e) { /* noop */ }
+        }
+        // Espera la primera muestra real (~3 ms): si el contexto quedó
+        // suspendido no habrá audio y el MP4 se graba solo con video.
+        const firstPcm = await new Promise((resolve) => {
+            let settled = false;
+            const done = (value) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                audio.onPcm = null;
+                resolve(value);
+            };
+            const timer = setTimeout(() => done(null), 900);
+            audio.onPcm = (pcm) => {
+                if (pcm && pcm.length) done(pcm);
+            };
+        });
+        if (!firstPcm) {
+            try { node.disconnect(); } catch (e) { /* noop */ }
+            try { source.disconnect(); } catch (e) { /* noop */ }
+            try { mute.disconnect(); } catch (e) { /* noop */ }
+            return fail('silent');
+        }
+        // Valida que el encoder AAC de verdad emite datos en este dispositivo.
+        if (!await probeCaptureAudioEncoder(config, firstPcm)) {
+            try { node.disconnect(); } catch (e) { /* noop */ }
+            try { source.disconnect(); } catch (e) { /* noop */ }
+            try { mute.disconnect(); } catch (e) { /* noop */ }
+            return fail('aac-empty');
+        }
+        audio.firstPcm = firstPcm;
+        return audio;
+    }
+
+    function probeCaptureAudioEncoder(config, pcm) {
+        return new Promise((resolve) => {
+            let settled = false;
+            let encoder = null;
+            let timer = 0;
+            const finish = (ok) => {
+                if (settled) return;
+                settled = true;
+                if (timer) clearTimeout(timer);
+                try { if (encoder && encoder.state !== 'closed') encoder.close(); } catch (e) { /* noop */ }
+                resolve(ok);
+            };
+            timer = setTimeout(() => finish(false), 900);
+            try {
+                encoder = new window.AudioEncoder({
+                    output: (chunk) => { if (chunk && chunk.byteLength) finish(true); },
+                    error: () => finish(false)
+                });
+                encoder.configure(config);
+                const data = new window.AudioData({
+                    format: 'f32-planar',
+                    sampleRate: config.sampleRate,
+                    numberOfFrames: pcm.length,
+                    numberOfChannels: 1,
+                    timestamp: 0,
+                    data: pcm
+                });
+                encoder.encode(data);
+                try { data.close(); } catch (e) { /* noop */ }
+                encoder.flush().then(
+                    () => finish(false),
+                    () => finish(false)
+                );
+            } catch (e) {
+                finish(false);
+            }
+        });
+    }
+
+    function startCaptureAudioSession(session, audio) {
+        const encoder = new window.AudioEncoder({
+            output: (chunk) => {
+                if (!session.muxer) return;
+                try {
+                    // Sin meta: mp4-muxer sintetiza el AudioSpecificConfig
+                    // AAC-LC que iOS y QuickTime necesitan para que suene.
+                    session.muxer.addAudioChunk(chunk);
+                    session.audioEncoded++;
+                } catch (e) {
+                    session.error = String((e && e.message) || e);
+                }
+            },
+            error: (e) => { session.error = String((e && e.message) || e); }
+        });
+        encoder.configure(audio.config);
+        session.audioSession = audio;
+        session.audioEncoder = encoder;
+        session.audioQueue = [];
+        session.audioQueuedFrames = 0;
+        session.audioFramesSent = 0;
+        session.audioTimestampUs = null;
+        session.audioSampleRate = audio.sampleRate;
+        // La primera muestra se capturó justo antes de arrancar el video:
+        // se usa como origen de tiempos para que audio e imagen coincidan.
+        if (audio.firstPcm && audio.firstPcm.length) {
+            session.audioTimestampUs = 0;
+            session.audioQueue.push(audio.firstPcm);
+            session.audioQueuedFrames = audio.firstPcm.length;
+            while (session.audioQueuedFrames >= AUDIO_CHUNK_FRAMES) {
+                encodeCaptureAudioChunk(session, AUDIO_CHUNK_FRAMES);
+            }
+        }
+        audio.onPcm = (pcm) => {
+            if (!pcm || !pcm.length || session.finalized) return;
+            if (session.audioTimestampUs === null) {
+                session.audioTimestampUs = Math.max(0, Math.round((performance.now() - session.startedAt) * 1000));
+            }
+            session.audioQueue.push(pcm);
+            session.audioQueuedFrames += pcm.length;
+            while (session.audioQueuedFrames >= AUDIO_CHUNK_FRAMES) {
+                encodeCaptureAudioChunk(session, AUDIO_CHUNK_FRAMES);
+            }
+        };
+    }
+
+    function encodeCaptureAudioChunk(session, frames) {
+        const encoder = session.audioEncoder;
+        if (!encoder || encoder.state !== 'configured') return;
+        if (!frames || frames > session.audioQueuedFrames) return;
+        const data = new Float32Array(frames);
+        let filled = 0;
+        while (filled < frames && session.audioQueue.length) {
+            const chunk = session.audioQueue[0];
+            const take = Math.min(chunk.length, frames - filled);
+            data.set(take === chunk.length ? chunk : chunk.subarray(0, take), filled);
+            filled += take;
+            if (take === chunk.length) session.audioQueue.shift();
+            else session.audioQueue[0] = chunk.subarray(take);
+        }
+        session.audioQueuedFrames -= frames;
+        try {
+            const ts = Math.round(session.audioTimestampUs || 0)
+                + Math.round(session.audioFramesSent / session.audioSampleRate * 1000000);
+            const audioData = new window.AudioData({
+                format: 'f32-planar',
+                sampleRate: session.audioSampleRate,
+                numberOfFrames: frames,
+                numberOfChannels: 1,
+                timestamp: ts,
+                data: data
+            });
+            encoder.encode(audioData);
+            try { audioData.close(); } catch (e) { /* noop */ }
+            session.audioFramesSent += frames;
+        } catch (e) {
+            session.error = String((e && e.message) || e);
+        }
+    }
+
+    function detachCaptureAudio(audio) {
+        if (!audio) return;
+        audio.onPcm = null;
+        try {
+            if (audio.node) {
+                if (audio.node.port) audio.node.port.onmessage = null;
+                audio.node.onaudioprocess = null;
+                audio.node.disconnect();
+            }
+        } catch (e) { /* noop */ }
+        try { if (audio.source) audio.source.disconnect(); } catch (e) { /* noop */ }
+        try { if (audio.mute) audio.mute.disconnect(); } catch (e) { /* noop */ }
+    }
+
+    function disposeCaptureAudio(session) {
+        if (!session) return;
+        const audio = session.audioSession;
+        session.audioSession = null;
+        if (audio) {
+            detachCaptureAudio(audio);
+            closeCaptureAudioContext(audio.ctx);
+        }
+        if (session.audioEncoder) {
+            try { session.audioEncoder.close(); } catch (e) { /* noop */ }
+            session.audioEncoder = null;
+        }
+        if (session.audioContext && (!audio || session.audioContext !== audio.ctx)) {
+            closeCaptureAudioContext(session.audioContext);
+        }
+        session.audioContext = null;
+        session.audioQueue = [];
+        session.audioQueuedFrames = 0;
+    }
+
+    async function flushCaptureAudioSession(session) {
+        const audio = session.audioSession;
+        session.audioSession = null;
+        if (audio) {
+            detachCaptureAudio(audio);
+            closeCaptureAudioContext(audio.ctx);
+        }
+        if (session.audioEncoder) {
+            try {
+                if (session.audioQueuedFrames > 0) {
+                    encodeCaptureAudioChunk(session, session.audioQueuedFrames);
+                }
+            } catch (e) { /* noop */ }
+            try {
+                await Promise.race([
+                    session.audioEncoder.flush().catch(() => {}),
+                    new Promise((resolve) => setTimeout(resolve, 1500))
+                ]);
+                session.audioEncoder.close();
+            } catch (e) { /* noop */ }
+            session.audioEncoder = null;
+        }
+        session.audioContext = null;
+        session.audioQueue = [];
+        session.audioQueuedFrames = 0;
+    }
+
     async function startWebCodecsSession(session) {
         if (!hasWebCodecsRecorder() || webCodecsDisabled) return false;
         const sizes = webCodecsSizeCandidates();
@@ -3495,15 +3885,33 @@ facingMode: 'environment', // 'user' or 'environment'
             const width = size.width;
             const height = size.height;
 
+            // Micrófono en el mismo MP4. Si el encoder AAC no está disponible
+            // en este dispositivo, el clip se graba solo con video.
+            const audio = await prepareCaptureAudio(session);
+            if (session.finalized || !session.audioContext) {
+                detachCaptureAudio(audio);
+                closeCaptureAudioContext(session.audioContext);
+                session.audioContext = null;
+                return false;
+            }
+
             let muxer = null;
             let encoder = null;
             try {
-                muxer = new window.Mp4Muxer.Muxer({
+                const muxerOptions = {
                     target: new window.Mp4Muxer.ArrayBufferTarget(),
                     video: { codec: 'avc', width: width, height: height, frameRate: 30 },
                     fastStart: 'in-memory',
-                    firstTimestampBehavior: 'offset'
-                });
+                    firstTimestampBehavior: 'cross-track-offset'
+                };
+                if (audio) {
+                    muxerOptions.audio = {
+                        codec: 'aac',
+                        numberOfChannels: audio.config.numberOfChannels,
+                        sampleRate: audio.sampleRate
+                    };
+                }
+                muxer = new window.Mp4Muxer.Muxer(muxerOptions);
                 encoder = new window.VideoEncoder({
                     output: (chunk, meta) => {
                         try {
@@ -3519,6 +3927,7 @@ facingMode: 'environment', // 'user' or 'environment'
             } catch (e) {
                 console.warn('WebCodecs recorder unavailable:', e);
                 try { if (encoder) encoder.close(); } catch (e2) { /* noop */ }
+                disposeCaptureAudio(session);
                 return false;
             }
 
@@ -3542,6 +3951,7 @@ facingMode: 'environment', // 'user' or 'environment'
             session.recordWidth = width;
             session.recordHeight = height;
             session.startedAt = performance.now();
+            if (audio) startCaptureAudioSession(session, audio);
             session.lastFrameTs = 0;
             session.frameCount = 0;
             session.frameTimer = setInterval(() => encodeCaptureFrame(session), 1000 / 30);
@@ -3590,6 +4000,7 @@ facingMode: 'environment', // 'user' or 'environment'
         releaseCaptureSessionState(session);
         let blob = null;
         try {
+            await flushCaptureAudioSession(session);
             if (session.encoder && session.encoder.state !== 'closed') {
                 // En iOS flush() puede no resolver nunca si el encoder se
                 // quedó mudo: no se espera indefinidamente.
@@ -3615,6 +4026,8 @@ facingMode: 'environment', // 'user' or 'environment'
             size: `${session.recordWidth || 0}x${session.recordHeight || 0}`,
             frames: session.frameCount,
             encoded: session.encodedChunks,
+            audio: session.audioEncoded || 0,
+            audioError: session.audioError || '',
             bytes: blob ? blob.size : 0,
             error: session.error || '',
             at: Date.now()
@@ -3713,6 +4126,7 @@ facingMode: 'environment', // 'user' or 'environment'
         try {
             if (recorder && recorder.state !== 'inactive') recorder.stop();
         } catch (e) { /* noop */ }
+        disposeCaptureAudio(session);
         releaseCaptureSessionState(session);
 
         const chunks = session.chunks.slice();
@@ -3800,6 +4214,12 @@ facingMode: 'environment', // 'user' or 'environment'
         };
         try { renderCaptureFrame(); } catch (e) { /* noop */ }
 
+        // El AudioContext debe crearse dentro del gesto del usuario (toque de
+        // grabar) para que Safari permita procesar el micrófono.
+        const audioContext = state.captureMode === 'video'
+            ? createCaptureAudioContext()
+            : null;
+
         const recordToken = ++state.captureRecordToken;
         const session = {
             token: recordToken,
@@ -3821,6 +4241,16 @@ facingMode: 'environment', // 'user' or 'environment'
             finalized: false,
             timer: null,
             stopRequested: false,
+            audioContext: audioContext,
+            audioSession: null,
+            audioEncoder: null,
+            audioQueue: [],
+            audioQueuedFrames: 0,
+            audioFramesSent: 0,
+            audioTimestampUs: null,
+            audioSampleRate: 0,
+            audioEncoded: 0,
+            audioError: '',
             poster: capturePosterThumb()
         };
         state.captureSession = session;
@@ -3841,6 +4271,7 @@ facingMode: 'environment', // 'user' or 'environment'
         }
         if (!started && session.stopRequested) {
             session.finalized = true;
+            disposeCaptureAudio(session);
             releaseCaptureSessionState(session);
             return;
         }
@@ -3857,6 +4288,7 @@ facingMode: 'environment', // 'user' or 'environment'
         }
         if (!started) {
             session.finalized = true;
+            disposeCaptureAudio(session);
             releaseCaptureSessionState(session);
             showCaptureToast(t('capture.recordUnsupported'), 'error');
             return;
