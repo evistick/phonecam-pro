@@ -3106,19 +3106,12 @@ facingMode: 'environment', // 'user' or 'environment'
 
     function startCaptureRenderLoop() {
         if (state.captureDrawRAF) cancelAnimationFrame(state.captureDrawRAF);
-        let last = 0;
-        const step = (ts) => {
-            if (state.mode !== 'capture' || !state.captureStream) return;
-            // En vídeo el lienzo de grabación se actualiza a 60 fps (1080p60);
-            // en foto basta con 30 para la vista previa/recorte.
-            const targetFps = state.captureMode === 'video' ? 60 : 30;
-            if (!last || ts - last >= 1000 / targetFps - 1) {
-                last = ts;
-                renderCaptureFrame();
-            }
-            state.captureDrawRAF = requestAnimationFrame(step);
-        };
-        state.captureDrawRAF = requestAnimationFrame(step);
+        state.captureDrawRAF = 0;
+        // #capture-canvas está oculto: la vista previa es #capture-video. El
+        // lienzo solo se necesita al hacer una foto o al codificar un
+        // fotograma (renderCaptureFrame se llama justo antes de cada uso).
+        // Redibujarlo a 60 fps era un subida+draw a 1080p desperdiciado.
+        renderCaptureFrame();
     }
 
     function applyCaptureCpuFilter(ctx, width, height, filterName) {
@@ -3349,6 +3342,24 @@ facingMode: 'environment', // 'user' or 'environment'
         try {
             localStorage.setItem('lensvia-last-record', JSON.stringify(info));
         } catch (e) { /* noop */ }
+    }
+
+    // Resumen del motor de belleza para diagnosticar el rendimiento real en
+    // el iPhone (fps del render y si la detección corre en el worker).
+    function captureBeautyStats() {
+        try {
+            if (state.captureBeautyEngine === 'v2' && window.LensviaBeauty2) {
+                const s = window.LensviaBeauty2.getStats();
+                return {
+                    fps: s.fps,
+                    detector: s.detDelegate,
+                    detMs: s.detMs,
+                    detectInterval: s.detectInterval,
+                    size: `${s.width || 0}x${s.height || 0}`
+                };
+            }
+        } catch (e) { /* noop */ }
+        return null;
     }
 
     function releaseCaptureSessionState(session) {
@@ -4241,6 +4252,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             peak: Number(session.audioPeak) || 0,
             bytes: blob ? blob.size : 0,
             error: session.error || '',
+            beauty: captureBeautyStats(),
             at: Date.now()
         });
         if (!blob || !blob.size) {
@@ -4355,6 +4367,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             chunks: chunks.length,
             bytes: chunks.reduce((n, c) => n + (c.size || 0), 0),
             error: session.error || '',
+            beauty: captureBeautyStats(),
             at: Date.now()
         });
 

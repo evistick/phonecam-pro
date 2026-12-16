@@ -20,8 +20,10 @@
  *    TikTok) dentro de la máscara.
  *  - "Blanquear piel" aclara la luminancia dentro de la máscara y baja un
  *    poco la saturación del rostro, con dithering para evitar bandas.
- *  - La detección corre a 15-33 fps y el render a 60; el detector usa el
- *    frame crudo (no el retocado) para no realimentarse.
+ *  - La detección corre a 15-33 fps en un Web Worker (MediaPipe bloquea el
+ *    hilo que lo llama; en el worker el render sigue a 60 fps) con respaldo
+ *    en el hilo principal; el render va a 60 y el detector usa el frame crudo
+ *    (no el retocado) para no realimentarse.
  *
  * API: start / configure / updateRaw / getTrack / getRawTrack / getStats / stop.
  * Si WebGL2 o el detector no están disponibles, start() devuelve null y la app
@@ -109,6 +111,12 @@
         loading: null,
         detDelegate: 'GPU',
         detFails: 0,
+        detWorker: null,
+        detWorkerReady: false,
+        detWorkerFailed: false,
+        detBusy: false,
+        detSentAt: 0,
+        detFrameId: 0,
         detCanvas: null,
         detCtx: null,
         detTs: 0,
@@ -571,10 +579,105 @@
         });
     }
 
+    // Detector en worker: MediaPipe (detectForVideo) bloquea el hilo que lo
+    // llama; en el worker el render WebGL del hilo principal sigue a 60 fps.
+    // Si el worker no está disponible, se usa el detector del hilo principal.
+    function startDetectorWorker() {
+        if (b.detWorker) return Promise.resolve(b.detWorkerReady);
+        if (b.detWorkerFailed) return Promise.resolve(false);
+        if (typeof Worker === 'undefined' || typeof createImageBitmap === 'undefined') {
+            return Promise.resolve(false);
+        }
+        return new Promise((resolve) => {
+            let settled = false;
+            let worker = null;
+            const done = (ok, delegate) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                if (!ok) {
+                    if (worker) { try { worker.terminate(); } catch (e) { /* noop */ } }
+                    b.detWorker = null;
+                    b.detWorkerReady = false;
+                    resolve(false);
+                    return;
+                }
+                b.detWorker = worker;
+                b.detWorkerReady = true;
+                b.detDelegate = 'worker-' + (delegate || 'GPU');
+                b.detFails = 0;
+                b.detBusy = false;
+                resolve(true);
+            };
+            const timer = setTimeout(() => done(false), 15000);
+            try {
+                const base = new URL(b.vendorBase, location.href).href.replace(/\/?$/, '/');
+                worker = new Worker(base + 'detect-worker.js');
+            } catch (e) {
+                console.warn('Beauty2 worker no disponible:', e);
+                done(false);
+                return;
+            }
+            worker.onerror = () => done(false);
+            worker.onmessage = (ev) => {
+                const m = ev.data || {};
+                if (m.type === 'ready') {
+                    worker.onmessage = (e) => onDetectorMessage(e);
+                    worker.onerror = () => {
+                        if (b.detWorker === worker) switchToMainDetector();
+                    };
+                    done(true, m.delegate);
+                } else if (m.type === 'error') {
+                    done(false);
+                }
+            };
+            worker.postMessage({ type: 'init' });
+        });
+    }
+
+    function switchToMainDetector() {
+        if (b.detWorker) {
+            try { b.detWorker.terminate(); } catch (e) { /* noop */ }
+        }
+        b.detWorker = null;
+        b.detWorkerReady = false;
+        b.detWorkerFailed = true;
+        b.detBusy = false;
+        b.loading = null;
+        b.lastDet = performance.now() + 1500;
+        ensureDetector();
+    }
+
+    function onDetectorMessage(ev) {
+        const m = ev.data || {};
+        if (m.type !== 'result' || m.id !== b.detFrameId) return;
+        b.detBusy = false;
+        const rtt = performance.now() - (b.detSentAt || performance.now());
+        b.detMs = b.detMs ? b.detMs * 0.85 + rtt * 0.15 : rtt;
+        if (rtt > 55) b.detectInterval = Math.min(70, b.detectInterval + 4);
+        else if (rtt < 35) b.detectInterval = Math.max(30, b.detectInterval - 2);
+        if (m.error) {
+            b.detFails++;
+            if (b.detFails >= 4) switchToMainDetector();
+            return;
+        }
+        b.detFails = 0;
+        if (m.lm && m.lm.length >= 6) {
+            setTargetLmsFlat(m.lm);
+        } else if (b.lm && performance.now() - b.lmHit > 280) {
+            b.lm = null;
+            b.lmTarget = null;
+            b.faceSeen = false;
+            b.maskDirty = true;
+            resetMask();
+        }
+    }
+
     async function ensureDetector() {
-        if (b.landmarker) return true;
+        if (b.landmarker || b.detWorkerReady) return true;
         if (b.loading) return b.loading;
         b.loading = (async () => {
+            if (await startDetectorWorker()) return true;
             const deadline = performance.now() + 12000;
             let mp = window.__mp;
             while (!mp && performance.now() < deadline) {
@@ -602,8 +705,25 @@
     }
 
     function setTargetLms(raw) {
-        const tgt = raw.map(p => ({ x: p.x, y: p.y }));
-        if (!b.lm) {
+        const tgt = new Array(raw.length);
+        for (let i = 0; i < raw.length; i++) tgt[i] = { x: raw[i].x, y: raw[i].y };
+        applyTargetLms(tgt);
+    }
+
+    function setTargetLmsFlat(flat) {
+        const n = flat.length >> 1;
+        let tgt = b.lmTarget && b.lmTarget.length === n ? b.lmTarget : null;
+        if (!tgt) tgt = new Array(n);
+        for (let i = 0; i < n; i++) {
+            const p = tgt[i];
+            if (p) { p.x = flat[i * 2]; p.y = flat[i * 2 + 1]; }
+            else tgt[i] = { x: flat[i * 2], y: flat[i * 2 + 1] };
+        }
+        applyTargetLms(tgt);
+    }
+
+    function applyTargetLms(tgt) {
+        if (!b.lm || b.lm.length !== tgt.length) {
             b.lm = tgt.map(p => ({ x: p.x, y: p.y }));
             b.lmStepT = 0;
         }
@@ -763,16 +883,47 @@
     }
 
     function detect(now) {
-        if (!b.landmarker || !b.params.faceMode) return;
+        if (!b.params.faceMode) return;
+        if (!b.landmarker && !b.detWorkerReady) return;
         if (now - b.lastDet < b.detectInterval) return;
-        b.lastDet = now;
         if (!b.src || !b.src.videoWidth) return;
+
+        // Worker: se prepara el frame de 320 px y se envía sin esperar a
+        // MediaPipe. Solo hay una detección en vuelo a la vez.
+        if (b.detWorkerReady && b.detWorker) {
+            if (b.detBusy) {
+                if (now - b.detSentAt < 1500) return;
+                b.detBusy = false;
+            }
+            b.lastDet = now;
+            const dc = ensureDetCanvas();
+            try {
+                b.detCtx.drawImage(b.src, 0, 0, dc.width, dc.height);
+            } catch (e) { return; }
+            const id = ++b.detFrameId;
+            b.detBusy = true;
+            b.detSentAt = performance.now();
+            createImageBitmap(dc).then((bmp) => {
+                if (!b.detWorkerReady || !b.detWorker || id !== b.detFrameId) {
+                    try { bmp.close(); } catch (e) { /* noop */ }
+                    return;
+                }
+                try {
+                    b.detWorker.postMessage({ type: 'frame', bitmap: bmp, id }, [bmp]);
+                } catch (e) {
+                    b.detBusy = false;
+                    try { bmp.close(); } catch (e2) { /* noop */ }
+                }
+            }).catch(() => { b.detBusy = false; });
+            return;
+        }
 
         const dc = ensureDetCanvas();
         try {
             b.detCtx.drawImage(b.src, 0, 0, dc.width, dc.height);
         } catch (e) { return; }
 
+        b.lastDet = now;
         const t0 = performance.now();
         try {
             b.detTs = Math.max(b.detTs + 1, now);
@@ -911,6 +1062,8 @@
             b.maskEmaT = 0;
             b.lastDet = 0;
             b.detTs = 0;
+            b.detBusy = false;
+            b.detFrameId++;
 
             if (b.params.faceMode) {
                 const ok = await ensureDetector();
@@ -977,6 +1130,8 @@
             b.lmTarget = null;
             b.faceSeen = false;
             b.maskDirty = true;
+            b.detBusy = false;
+            b.detFrameId++;
             resetMask();
             // El landmarker se conserva para que el siguiente arranque no
             // espere a MediaPipe otra vez.
