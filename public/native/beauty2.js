@@ -304,12 +304,21 @@
     // ─── Utilidades DOM / vídeo ────────────────────────────
     let domSlot;
     function attachToDom(el) {
-        if (domSlot) return;
-        domSlot = document.createElement('div');
-        domSlot.setAttribute('aria-hidden', 'true');
-        domSlot.style.cssText = 'position:fixed;left:-9999px;top:0;width:4px;height:4px;overflow:hidden;opacity:0;z-index:-1;pointer-events:none;';
-        domSlot.appendChild(el);
-        (document.body || document.documentElement).appendChild(domSlot);
+        // El canvas de salida y el <video> fuente deben estar en el documento:
+        // en WKWebView, canvas.captureStream() sobre un canvas fuera del DOM
+        // emite fotogramas irregulares o a 30 fps. Van fuera de pantalla, sin
+        // display:none ni opacity:0, para que WebKit los procese cada frame.
+        if (!domSlot) {
+            domSlot = document.createElement('div');
+            domSlot.setAttribute('aria-hidden', 'true');
+            domSlot.style.cssText = 'position:fixed;left:-9999px;top:0;width:4px;height:4px;overflow:hidden;pointer-events:none;z-index:-1;';
+            (document.body || document.documentElement).appendChild(domSlot);
+        }
+        if (el && !el.parentNode) domSlot.appendChild(el);
+        if (b.canvas && !b.canvas.parentNode) {
+            b.canvas.style.cssText = 'display:block;width:4px;height:4px;';
+            domSlot.appendChild(b.canvas);
+        }
     }
 
     function startPlayback(stream) {
@@ -370,8 +379,7 @@
             depth: false,
             stencil: false,
             preserveDrawingBuffer: false,
-            powerPreference: 'high-performance',
-            desynchronized: true
+            powerPreference: 'high-performance'
         };
         let gl = null;
         try { gl = canvas.getContext('webgl2', opts); } catch (e) { gl = null; }
@@ -984,7 +992,6 @@
         ensureSize(src.videoWidth, src.videoHeight);
         if (!b.ready) return;
 
-        detect(t);
         advanceLms(t);
         uploadVideo();
 
@@ -998,6 +1005,7 @@
             if (b.maskInit) resetMask();
             passThrough();
             updateFps(t);
+            detect(t);
             return;
         }
 
@@ -1014,6 +1022,9 @@
         blendMask(t);
         renderFinal(smoothK, glowK, sharpK);
         updateFps(t);
+        // La detección va después de dibujar: en el hilo principal es síncrona
+        // y así no retrasa el fotograma que ya está listo para presentarse.
+        detect(t);
     }
 
     function ensureOutStream(fps) {

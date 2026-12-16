@@ -2438,32 +2438,127 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // La cámara se abre a 60 fps en vídeo y 30 en foto. Al cambiar de modo se
-    // intenta primero aplicar la restricción en caliente; si iOS la ignora,
-    // se reabre la cámara con el perfil correcto (1080p60 en vídeo).
+    // intenta primero aplicar la restricción en caliente; si iOS la ignora o
+    // devuelve otro tamaño, se reabre la cámara con el perfil correcto
+    // (1080p60 en vídeo). Un applyConstraints solo con frameRate puede hacer
+    // que WebKit elija un preset 60 fps más pequeño, por eso van juntos.
+    const CAPTURE_AUDIO_CONSTRAINTS = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false
+    };
+
+    function captureVideoProfiles(wantVideo) {
+        if (wantVideo) {
+            return [
+                { width: 1920, height: 1080, frameRate: 60 },
+                { width: 1280, height: 720, frameRate: 60 },
+                { width: 1920, height: 1080, frameRate: 30 },
+                { width: 1280, height: 720, frameRate: 30 }
+            ];
+        }
+        return [
+            { width: 1920, height: 1080, frameRate: 30 },
+            { width: 1280, height: 720, frameRate: 30 }
+        ];
+    }
+
+    // getSettings() puede devolver el tamaño girado en retrato; se acepta en
+    // cualquiera de las dos orientaciones. El fps se comprueba de verdad tras
+    // aplicar las restricciones: que la promesa resuelva no garantiza nada.
+    function captureSettingsMatchProfile(settings, profile) {
+        const w = Number(settings.width) || 0;
+        const h = Number(settings.height) || 0;
+        const fps = Number(settings.frameRate) || 0;
+        if (!w || !h || !fps) return false;
+        const sizeOk = (w === profile.width && h === profile.height)
+            || (w === profile.height && h === profile.width);
+        if (!sizeOk) return false;
+        if (profile.frameRate >= 50) return fps >= 55;
+        return fps >= Math.max(24, profile.frameRate - 4) && fps <= profile.frameRate + 4;
+    }
+
+    function captureStreamScore(settings, wantVideo) {
+        const w = Number(settings.width) || 0;
+        const h = Number(settings.height) || 0;
+        const fps = Number(settings.frameRate) || 0;
+        const short = Math.min(w, h);
+        if (!short) return -1;
+        const resRank = short >= 1000 ? 3 : short >= 700 ? 2 : 1;
+        if (wantVideo) {
+            // 1080p60 > 720p60 > 1080p30 > 720p30 > resoluciones menores.
+            let tier = 0;
+            if (fps >= 55 && resRank >= 2) tier = 3;
+            else if (resRank >= 3) tier = 2;
+            else if (resRank >= 2) tier = 1;
+            return tier * 1000 + resRank * 100 + Math.min(fps, 60);
+        }
+        return resRank * 100000 + Math.min(fps, 60) * 100 + Math.min(short, 2000);
+    }
+
+    // Abre cámara+micrófono probando primero las restricciones de audio
+    // preferidas y cayendo a audio:true / sin audio si el dispositivo falla.
+    async function openCaptureCamera(videoConstraints) {
+        const audioVariants = [CAPTURE_AUDIO_CONSTRAINTS, true, false];
+        let lastError = null;
+        for (const audio of audioVariants) {
+            try {
+                const constraints = audio
+                    ? { video: videoConstraints, audio: audio }
+                    : { video: videoConstraints };
+                return await navigator.mediaDevices.getUserMedia(constraints);
+            } catch (e) {
+                lastError = e;
+                const name = e && e.name;
+                // Si el perfil de vídeo pedido no existe o faltan permisos,
+                // cambiar el audio no ayuda: pasar al siguiente perfil.
+                if (name === 'OverconstrainedError' || name === 'NotAllowedError'
+                    || name === 'NotFoundError' || name === 'SecurityError'
+                    || name === 'TypeError') {
+                    break;
+                }
+            }
+        }
+        throw lastError || new Error('getUserMedia failed');
+    }
+
     async function applyCaptureModeProfile() {
         const wantVideo = state.captureMode === 'video';
-        const targetFps = wantVideo ? 60 : 30;
+        const profile = wantVideo
+            ? { width: 1920, height: 1080, frameRate: 60 }
+            : { width: 1920, height: 1080, frameRate: 30 };
         const track = state.captureRawStream
             ? state.captureRawStream.getVideoTracks()[0]
             : null;
         if (!track) return;
         const settings = track.getSettings ? track.getSettings() : {};
-        const current = Number(settings.frameRate) || 0;
-        if ((wantVideo && current >= 50) || (!wantVideo && current > 0 && current <= 32)) return;
-        try {
+        if (captureSettingsMatchProfile(settings, profile)) return;
+        const tryApply = async (constraints) => {
             await Promise.race([
-                track.applyConstraints({
-                    frameRate: wantVideo ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 }
-                }),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('constraints timeout')), 500))
+                track.applyConstraints(constraints),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('constraints timeout')), 600))
             ]);
-            const applied = track.getSettings ? track.getSettings() : {};
-            const fps = Number(applied.frameRate) || 0;
-            if (Math.abs(fps - targetFps) <= 6) {
-                updateCaptureUI();
-                return;
-            }
-        } catch (e) { /* reabrir abajo */ }
+        };
+        try {
+            await tryApply({
+                width: { exact: profile.width },
+                height: { exact: profile.height },
+                frameRate: { exact: profile.frameRate }
+            });
+        } catch (e) {
+            try {
+                await tryApply({
+                    width: { ideal: profile.width },
+                    height: { ideal: profile.height },
+                    frameRate: { ideal: profile.frameRate, max: profile.frameRate }
+                });
+            } catch (e2) { /* reabrir abajo */ }
+        }
+        const applied = track.getSettings ? track.getSettings() : {};
+        if (captureSettingsMatchProfile(applied, profile)) {
+            updateCaptureUI();
+            return;
+        }
         if (state.mode === 'capture' && !state.captureRecording) {
             await startCaptureCamera();
         }
@@ -2491,22 +2586,46 @@ facingMode: 'environment', // 'user' or 'environment'
         updateCaptureBeautyUI();
     }
 
-    // Muestra la resolución/fps reales del track de cámara. En modo vídeo debe
-    // leerse 1080p · 60 fps (o lo que el dispositivo entregue de verdad).
+    // Muestra la resolución/fps reales del track que se está usando. Con
+    // belleza activa el flujo mostrado/grabado sale del canvas del motor, así
+    // que el badge lee ese tamaño y su fps medido (con la cámara como límite).
     function syncCaptureQualityBadge() {
         const el = $('#capture-quality');
         if (!el) return;
-        const stream = state.captureRawStream;
-        const track = stream ? stream.getVideoTracks()[0] : null;
-        if (!track) {
+        const rawTrack = state.captureRawStream
+            ? state.captureRawStream.getVideoTracks()[0]
+            : null;
+        if (!rawTrack) {
             el.textContent = '';
             el.classList.add('hidden');
             return;
         }
-        const s = track.getSettings ? track.getSettings() : {};
-        const w = Number(s.width) || 0;
-        const h = Number(s.height) || 0;
-        const fps = Math.round(Number(s.frameRate) || 0);
+        const raw = rawTrack.getSettings ? rawTrack.getSettings() : {};
+        let w = Number(raw.width) || 0;
+        let h = Number(raw.height) || 0;
+        let fps = Math.round(Number(raw.frameRate) || 0);
+        if (state.captureBeautyOn) {
+            const stats = captureBeautyStats();
+            if (stats) {
+                if (stats.width && stats.height) {
+                    w = stats.width;
+                    h = stats.height;
+                }
+                if (stats.fps) {
+                    const measured = Math.round(stats.fps);
+                    fps = fps ? Math.min(fps, measured) : measured;
+                }
+            } else {
+                const outTrack = state.captureStream
+                    ? state.captureStream.getVideoTracks()[0]
+                    : null;
+                const os = outTrack && outTrack.getSettings ? outTrack.getSettings() : {};
+                if (Number(os.width)) w = Number(os.width);
+                if (Number(os.height)) h = Number(os.height);
+                const outFps = Math.round(Number(os.frameRate) || 0);
+                if (outFps) fps = fps ? Math.min(fps, outFps) : outFps;
+            }
+        }
         if (!w || !h) {
             el.textContent = '';
             el.classList.add('hidden');
@@ -2798,60 +2917,103 @@ facingMode: 'environment', // 'user' or 'environment'
         stopCaptureStream();
         showCaptureToast(t('capture.starting'), '');
 
-        let stream = null;
         const wantVideo = state.captureMode === 'video';
-        const baseVideo = {
-            facingMode: state.captureFacing,
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            frameRate: wantVideo
-                ? { ideal: 60, max: 60 }
-                : { ideal: 30, max: 30 }
-        };
-        try {
-            stream = await navigator.mediaDevices.getUserMedia({
-                video: baseVideo,
-                audio: {
-                    echoCancellation: false,
-                    noiseSuppression: false,
-                    autoGainControl: false
-                }
-            });
-        } catch (e) {
+        const profiles = captureVideoProfiles(wantVideo);
+        let stream = null;
+        let fallback = null;
+        let fallbackScore = -1;
+        let lastError = null;
+        const dismiss = (candidate) => {
+            if (!candidate) return;
             try {
-                stream = await navigator.mediaDevices.getUserMedia({
-                    video: {
-                        facingMode: state.captureFacing,
-                        width: { ideal: 1280 },
-                        height: { ideal: 720 },
-                        frameRate: wantVideo ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 }
-                    },
-                    // Reintento con micrófono: el clip debe tener sonido.
-                    audio: true
-                });
-            } catch (e2) {
-                // Último recurso: sin micrófono, para que la cámara funcione.
+                candidate.getTracks().forEach((track) => track.stop());
+            } catch (e) { /* noop */ }
+        };
+
+        // Se pide tamaño y fps juntos (exact primero, ideal después) y se lee
+        // getSettings() de vuelta. Si el dispositivo devuelve otro perfil (por
+        // ejemplo 1080p30 al pedir 1080p60), ese stream no se usa: se pasa al
+        // siguiente candidato 1080p60 → 720p60 → 1080p30 → 720p30.
+        outer:
+        for (const profile of profiles) {
+            const variants = [
+                {
+                    facingMode: state.captureFacing,
+                    width: { exact: profile.width },
+                    height: { exact: profile.height },
+                    frameRate: { exact: profile.frameRate }
+                },
+                {
+                    facingMode: state.captureFacing,
+                    width: { ideal: profile.width },
+                    height: { ideal: profile.height },
+                    frameRate: { ideal: profile.frameRate, max: profile.frameRate }
+                }
+            ];
+            for (const video of variants) {
+                if (token !== state.captureStartToken || state.mode !== 'capture') return;
+                let candidate = null;
                 try {
-                    stream = await navigator.mediaDevices.getUserMedia({
-                        video: {
-                            facingMode: state.captureFacing,
-                            width: { ideal: 1280 },
-                            height: { ideal: 720 },
-                            frameRate: wantVideo ? { ideal: 60, max: 60 } : { ideal: 30, max: 30 }
-                        }
-                    });
-                } catch (e3) {
-                    console.error('Capture camera error:', e3);
-                    if (token === state.captureStartToken && state.mode === 'capture') {
-                        showCaptureToast(t('capture.noCamera'), 'error');
-                    }
+                    candidate = await openCaptureCamera(video);
+                } catch (e) {
+                    lastError = e;
+                    continue;
+                }
+                if (token !== state.captureStartToken || state.mode !== 'capture') {
+                    dismiss(candidate);
                     return;
                 }
+                if (wantVideo !== (state.captureMode === 'video')) {
+                    dismiss(candidate);
+                    await startCaptureCamera();
+                    return;
+                }
+                const vTrack = candidate.getVideoTracks()[0];
+                const settings = vTrack && vTrack.getSettings ? vTrack.getSettings() : {};
+                if (captureSettingsMatchProfile(settings, profile)) {
+                    stream = candidate;
+                    break outer;
+                }
+                // Respaldo por si ningún perfil coincide exactamente: guardar
+                // las restricciones del mejor flujo real y cerrarlo mientras se
+                // prueban los demás (no dejar dos sesiones de cámara abiertas).
+                const score = captureStreamScore(settings, wantVideo);
+                if (score > fallbackScore) {
+                    fallback = video;
+                    fallbackScore = score;
+                }
+                dismiss(candidate);
+            }
+        }
+        if (!stream && fallback && token === state.captureStartToken && state.mode === 'capture') {
+            try {
+                const candidate = await openCaptureCamera(fallback);
+                if (token !== state.captureStartToken || state.mode !== 'capture') {
+                    dismiss(candidate);
+                    return;
+                }
+                stream = candidate;
+            } catch (e) {
+                lastError = e;
             }
         }
 
+        if (!stream) {
+            console.error('Capture camera error:', lastError);
+            if (token === state.captureStartToken && state.mode === 'capture') {
+                showCaptureToast(t('capture.noCamera'), 'error');
+            }
+            return;
+        }
         if (token !== state.captureStartToken || state.mode !== 'capture') {
-            stream.getTracks().forEach((track) => { try { track.stop(); } catch (e) { /* noop */ } });
+            dismiss(stream);
+            return;
+        }
+        // Si el usuario cambió foto/vídeo mientras getUserMedia estaba en
+        // curso, el perfil negociado corresponde al modo anterior: reabrir.
+        if (wantVideo !== (state.captureMode === 'video')) {
+            dismiss(stream);
+            await startCaptureCamera();
             return;
         }
 
@@ -3355,11 +3517,27 @@ facingMode: 'environment', // 'user' or 'environment'
                     detector: s.detDelegate,
                     detMs: s.detMs,
                     detectInterval: s.detectInterval,
+                    width: s.width || 0,
+                    height: s.height || 0,
                     size: `${s.width || 0}x${s.height || 0}`
                 };
             }
         } catch (e) { /* noop */ }
         return null;
+    }
+
+    // Ajustes reales de la cámara cruda para `lensvia-last-record`.
+    function captureCameraDiagnostics() {
+        const track = state.captureRawStream && state.captureRawStream.getVideoTracks
+            ? state.captureRawStream.getVideoTracks()[0]
+            : null;
+        const s = track && track.getSettings ? track.getSettings() : {};
+        return {
+            cameraWidth: Number(s.width) || 0,
+            cameraHeight: Number(s.height) || 0,
+            cameraFps: Math.round(Number(s.frameRate) || 0),
+            cameraFacing: s.facingMode || state.captureFacing || ''
+        };
     }
 
     function releaseCaptureSessionState(session) {
@@ -3394,15 +3572,29 @@ facingMode: 'environment', // 'user' or 'environment'
     // VideoEncoder y se empaquetan en un MP4 real con mp4-muxer.
     //
     // Límites conocidos de WebKit que se evitan aquí:
-    //  - bug 258669: el encoder H.264 no emite nada por encima de ~912.000 px
-    //    (por ejemplo 1920x1080). Se graba como máximo a 900.000 px.
+    //  - bug 258669 (resuelto en WebKit reciente): el encoder H.264 no emitía
+    //    nada por encima de ~912.000 px. Se permite 1920x1080 y se sondea el
+    //    encoder antes de grabar; si el dispositivo no puede, se baja a 720p.
     //  - iOS 26.2: los perfiles High/Main se quedan colgados sin emitir datos.
-    //    Se usa Baseline (avc1.42e0 / avc1.4200).
+    //    Se usa Baseline (avc1.42e0 / avc1.4200), con nivel 4.2 para 1080p60.
     //  - Un encoder "soportado" puede quedarse mudo: antes de grabar se
     //    codifican 3 fotogramas de prueba y se exige salida real.
-    const WEBCODECS_MAX_PIXELS = 900000;
+    const WEBCODECS_MAX_PIXELS = 1920 * 1080;
     const webCodecsProbeCache = new Map();
     let webCodecsDisabled = false;
+
+    // fps real que se puede esperar de la fuente: si la cámara quedó en 60
+    // (1080p60 o 720p60) se graba a 60; si hubo que caer a 1080p30, a 30.
+    function captureRecordingFps() {
+        const raw = state.captureRawStream && state.captureRawStream.getVideoTracks
+            ? state.captureRawStream.getVideoTracks()[0]
+            : null;
+        const s = raw && raw.getSettings ? raw.getSettings() : {};
+        const rawFps = Number(s.frameRate) || 0;
+        if (rawFps >= 50) return 60;
+        if (rawFps >= 24) return Math.max(24, Math.min(60, Math.round(rawFps)));
+        return 60;
+    }
 
     function webCodecsSizeCandidates() {
         const w = captureCanvas.width;
@@ -3423,15 +3615,19 @@ facingMode: 'environment', // 'user' or 'environment'
             const scale = Math.sqrt(WEBCODECS_MAX_PIXELS / pixels);
             add(w * scale, h * scale);
         }
-        // Un segundo intento más pequeño por si el encoder del dispositivo
-        // rechaza el tamaño grande aunque isConfigSupported diga que sí.
-        const first = sizes[0];
-        if (first) add(first.width * 0.62, first.height * 0.62);
+        // Respaldos reales si el encoder del dispositivo rechaza 1080p:
+        // primero ~720p (lado largo 1280) y luego ~540p (lado largo 960).
+        const fitLongSide = (longSide) => {
+            const scale = Math.min(1, longSide / Math.max(w, h));
+            add(w * scale, h * scale);
+        };
+        fitLongSide(1280);
+        fitLongSide(960);
         return sizes;
     }
 
-    function probeWebCodecsConfig(config, width, height) {
-        const key = `${config.codec}:${width}x${height}`;
+    function probeWebCodecsConfig(config, width, height, fps) {
+        const key = `${config.codec}:${width}x${height}@${fps}`;
         if (webCodecsProbeCache.has(key)) return Promise.resolve(webCodecsProbeCache.get(key));
         return new Promise((resolve) => {
             let settled = false;
@@ -3447,7 +3643,7 @@ facingMode: 'environment', // 'user' or 'environment'
                 webCodecsProbeCache.set(key, ok);
                 resolve(ok);
             };
-            timer = setTimeout(() => finish(false), 2200);
+            timer = setTimeout(() => finish(false), 2400);
             try {
                 encoder = new window.VideoEncoder({
                     output: (chunk) => {
@@ -3463,33 +3659,36 @@ facingMode: 'environment', // 'user' or 'environment'
                 if (!ctx) { finish(false); return; }
                 ctx.fillStyle = '#7a7a7a';
                 ctx.fillRect(0, 0, width, height);
+                const frameUs = Math.round(1000000 / fps);
                 for (let i = 0; i < 3; i++) {
                     const frame = new window.VideoFrame(canvas, {
-                        timestamp: i * 33333,
-                        duration: 33333
+                        timestamp: i * frameUs,
+                        duration: frameUs
                     });
                     encoder.encode(frame, { keyFrame: i === 0 });
                     frame.close();
                 }
-                encoder.flush().then(() => finish(true), () => finish(false));
+                // flush() resolviendo no basta: el encoder pudo quedarse mudo.
+                encoder.flush().then(() => finish(false), () => finish(false));
             } catch (e) {
                 finish(false);
             }
         });
     }
 
-    async function pickWebCodecsConfig(width, height) {
-        // Baseline H.264 con dos niveles: 3.1 cubre ~720p y 4.0 el resto.
+    async function pickWebCodecsConfig(width, height, fps) {
+        // Baseline H.264: 4.2 para 1080p60, 4.0 y 3.1 como respaldo.
         // Se evitan High/Main porque en iOS 26.2 no emiten fotogramas.
-        const codecs = ['avc1.42e01f', 'avc1.42e028'];
-        const bitrate = Math.round(Math.min(8000000, Math.max(2000000, width * height * 4)));
+        const codecs = ['avc1.42e02a', 'avc1.42e028', 'avc1.42e01f'];
+        const pixelRate = width * height * Math.max(30, fps);
+        const bitrate = Math.round(Math.min(12000000, Math.max(2000000, pixelRate * 0.07)));
         for (const codec of codecs) {
             const config = {
                 codec,
                 width,
                 height,
                 bitrate,
-                framerate: 30,
+                framerate: fps,
                 latencyMode: 'realtime',
                 avc: { format: 'avc' }
             };
@@ -3501,7 +3700,7 @@ facingMode: 'environment', // 'user' or 'environment'
                 supported = false;
             }
             if (!supported) continue;
-            if (await probeWebCodecsConfig(config, width, height)) return config;
+            if (await probeWebCodecsConfig(config, width, height, fps)) return config;
         }
         return null;
     }
@@ -4069,9 +4268,11 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
 
     async function startWebCodecsSession(session) {
         if (!hasWebCodecsRecorder() || webCodecsDisabled) return false;
+        const fps = captureRecordingFps();
+        session.fps = fps;
         const sizes = webCodecsSizeCandidates();
         for (const size of sizes) {
-            const config = await pickWebCodecsConfig(size.width, size.height);
+            const config = await pickWebCodecsConfig(size.width, size.height, fps);
             if (!config) continue;
             if (session.finalized) return false;
             const width = size.width;
@@ -4118,7 +4319,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             try {
                 const muxerOptions = {
                     target: new window.Mp4Muxer.ArrayBufferTarget(),
-                    video: { codec: 'avc', width: width, height: height, frameRate: 30 },
+                    video: { codec: 'avc', width: width, height: height, frameRate: fps },
                     fastStart: 'in-memory',
                     firstTimestampBehavior: 'cross-track-offset'
                 };
@@ -4174,7 +4375,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             if (audio && audioEncoder) startCaptureAudioSession(session, audio, audioEncoder);
             session.lastFrameTs = 0;
             session.frameCount = 0;
-            session.frameTimer = setInterval(() => encodeCaptureFrame(session), 1000 / 30);
+            session.frameTimer = setInterval(() => encodeCaptureFrame(session), 1000 / fps);
             encodeCaptureFrame(session);
             return true;
         }
@@ -4192,13 +4393,14 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         try {
             renderCaptureFrame();
             const now = performance.now();
+            const fps = session.fps || 60;
             let ts = Math.round((now - session.startedAt) * 1000);
             if (ts <= session.lastFrameTs) ts = session.lastFrameTs + 1000;
             const frame = new window.VideoFrame(captureCanvas, {
                 timestamp: ts,
-                duration: 33333
+                duration: Math.round(1000000 / fps)
             });
-            const keyFrame = session.frameCount === 0 || session.frameCount % 60 === 0;
+            const keyFrame = session.frameCount === 0 || session.frameCount % fps === 0;
             encoder.encode(frame, { keyFrame: keyFrame });
             frame.close();
             session.lastFrameTs = ts;
@@ -4218,6 +4420,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         if (session.frameCount === 0) encodeCaptureFrame(session);
         session.finalized = true;
         releaseCaptureSessionState(session);
+        const beautyStats = captureBeautyStats();
         let blob = null;
         try {
             await flushCaptureAudioSession(session);
@@ -4245,6 +4448,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             engine: 'webcodecs',
             codec: session.codec || '',
             size: `${session.recordWidth || 0}x${session.recordHeight || 0}`,
+            fps: session.fps || 0,
             frames: session.frameCount,
             encoded: session.encodedChunks,
             audio: session.audioEncoded || 0,
@@ -4252,7 +4456,8 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             peak: Number(session.audioPeak) || 0,
             bytes: blob ? blob.size : 0,
             error: session.error || '',
-            beauty: captureBeautyStats(),
+            ...(session.camera || {}),
+            beauty: beautyStats,
             at: Date.now()
         });
         if (!blob || !blob.size) {
@@ -4367,6 +4572,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             chunks: chunks.length,
             bytes: chunks.reduce((n, c) => n + (c.size || 0), 0),
             error: session.error || '',
+            ...(session.camera || {}),
             beauty: captureBeautyStats(),
             at: Date.now()
         });
@@ -4464,6 +4670,8 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             encodedChunks: 0,
             recordWidth: 0,
             recordHeight: 0,
+            fps: 0,
+            camera: captureCameraDiagnostics(),
             lastFrameTs: 0,
             startedAt: 0,
             chunks: [],
@@ -4570,6 +4778,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             const mins = String(Math.floor(seconds / 60)).padStart(2, '0');
             const secs = String(seconds % 60).padStart(2, '0');
             if (label) label.textContent = `${mins}:${secs}`;
+            syncCaptureQualityBadge();
         }, 250);
     }
 
