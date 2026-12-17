@@ -737,6 +737,19 @@
         <div id="editor-toast" class="editor-toast"></div>
     </div>
 
+    <!-- Primer arranque: cámara y micrófono. Sin el micrófono los videos se
+         guardan sin sonido, así que se piden ambos con un toque explícito. -->
+    <div id="perm-gate" class="perm-gate hidden" role="dialog" aria-modal="true" aria-labelledby="perm-title">
+        <div class="perm-card">
+            <span class="perm-icon" aria-hidden="true">🎥</span>
+            <h2 id="perm-title" data-i18n="perm.title">Permite la cámara y el micrófono</h2>
+            <p id="perm-text" data-i18n="perm.text">Lensvia usa la cámara para grabar y el micrófono para que tus videos tengan sonido. Solo se pide una vez.</p>
+            <p id="perm-status" class="perm-status" role="status"></p>
+            <button id="perm-allow" class="perm-allow" type="button" data-i18n="perm.allow">Permitir acceso</button>
+            <button id="perm-skip" class="perm-skip" type="button" data-i18n="perm.later">Ahora no</button>
+        </div>
+    </div>
+
     <script src="socket.io.js"></script>
     <script src="constants.js"></script>
     <script src="webrtc.js"></script>

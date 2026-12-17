@@ -3722,3 +3722,94 @@ body.qr-open {
         animation: none;
     }
 }
+
+/* Primer arranque: permiso de cámara y micrófono */
+.perm-gate {
+    position: fixed;
+    inset: 0;
+    z-index: 320;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(6, 6, 10, 0.72);
+    -webkit-backdrop-filter: blur(18px);
+    backdrop-filter: blur(18px);
+}
+
+.perm-gate.hidden {
+    display: none;
+}
+
+.perm-card {
+    width: min(420px, 100%);
+    padding: 28px 24px 22px;
+    border-radius: 26px;
+    text-align: center;
+    color: #fff;
+    background: linear-gradient(160deg, rgba(44, 44, 52, 0.96), rgba(20, 20, 26, 0.98));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 26px 70px rgba(0, 0, 0, 0.55);
+}
+
+.perm-icon {
+    display: block;
+    font-size: 40px;
+    line-height: 1;
+    margin-bottom: 14px;
+}
+
+.perm-card h2 {
+    margin: 0 0 10px;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+.perm-card p {
+    margin: 0 0 16px;
+    font-size: 14px;
+    line-height: 1.45;
+    color: rgba(255, 255, 255, 0.74);
+}
+
+.perm-status {
+    min-height: 18px;
+    margin: 0 0 14px !important;
+    font-size: 13px !important;
+    color: rgba(255, 255, 255, 0.9) !important;
+}
+
+.perm-allow,
+.perm-skip {
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: 16px;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.perm-allow {
+    padding: 15px 18px;
+    color: #1a1030;
+    background: linear-gradient(135deg, #c9b6ff, #8fd4ff);
+}
+
+.perm-allow:disabled {
+    opacity: 0.55;
+}
+
+.perm-skip {
+    margin-top: 8px;
+    padding: 12px 18px;
+    color: rgba(255, 255, 255, 0.7);
+    background: transparent;
+}
+
+.perm-skip:active,
+.perm-allow:active {
+    transform: scale(0.985);
+}

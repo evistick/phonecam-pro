@@ -2066,6 +2066,69 @@
         'gallery.shareHint': '「ビデオを保存」または「画像を保存」で写真に書き出せます。'
     });
 
+    // Aviso de permisos del primer arranque (cámara + micrófono). Va aparte
+    // para no tocar los diccionarios grandes de escritorio y móvil.
+    Object.assign(MESSAGES.es, {
+        'perm.title': 'Permite la cámara y el micrófono',
+        'perm.text': 'Lensvia usa la cámara para grabar y el micrófono para que tus videos tengan sonido. Solo se pide una vez.',
+        'perm.allow': 'Permitir acceso',
+        'perm.later': 'Ahora no',
+        'perm.checking': 'Comprobando permisos…',
+        'perm.granted': 'Permisos listos',
+        'perm.denied': 'No se concedieron los permisos. Actívalos en Ajustes → Lensvia.',
+        'perm.cameraDenied': 'Falta el permiso de cámara. Actívalo en Ajustes → Lensvia.',
+        'perm.micDenied': 'Falta el permiso de micrófono. Actívalo en Ajustes → Lensvia.',
+        'perm.captureHint': 'Sin micrófono los videos se guardan sin sonido.'
+    });
+    Object.assign(MESSAGES.en, {
+        'perm.title': 'Allow camera and microphone',
+        'perm.text': 'Lensvia uses the camera to record and the microphone so your videos have sound. You will only be asked once.',
+        'perm.allow': 'Allow access',
+        'perm.later': 'Not now',
+        'perm.checking': 'Checking permissions…',
+        'perm.granted': 'Permissions ready',
+        'perm.denied': 'Permissions were not granted. Enable them in Settings → Lensvia.',
+        'perm.cameraDenied': 'Camera permission is missing. Enable it in Settings → Lensvia.',
+        'perm.micDenied': 'Microphone permission is missing. Enable it in Settings → Lensvia.',
+        'perm.captureHint': 'Without the microphone, videos are saved without sound.'
+    });
+    Object.assign(MESSAGES['zh-CN'], {
+        'perm.title': '允许使用相机和麦克风',
+        'perm.text': 'Lensvia 需要相机来录制，需要麦克风让视频有声音。只需授权一次。',
+        'perm.allow': '允许访问',
+        'perm.later': '以后再说',
+        'perm.checking': '正在检查权限…',
+        'perm.granted': '权限已就绪',
+        'perm.denied': '未授予权限。请在“设置”→“Lensvia”中开启。',
+        'perm.cameraDenied': '缺少相机权限。请在“设置”→“Lensvia”中开启。',
+        'perm.micDenied': '缺少麦克风权限。请在“设置”→“Lensvia”中开启。',
+        'perm.captureHint': '没有麦克风时，视频将没有声音。'
+    });
+    Object.assign(MESSAGES['pt-BR'], {
+        'perm.title': 'Permita câmera e microfone',
+        'perm.text': 'O Lensvia usa a câmera para gravar e o microfone para que seus vídeos tenham som. Você só precisa permitir uma vez.',
+        'perm.allow': 'Permitir acesso',
+        'perm.later': 'Agora não',
+        'perm.checking': 'Verificando permissões…',
+        'perm.granted': 'Permissões prontas',
+        'perm.denied': 'As permissões não foram concedidas. Ative em Ajustes → Lensvia.',
+        'perm.cameraDenied': 'Falta a permissão da câmera. Ative em Ajustes → Lensvia.',
+        'perm.micDenied': 'Falta a permissão do microfone. Ative em Ajustes → Lensvia.',
+        'perm.captureHint': 'Sem o microfone, os vídeos são salvos sem som.'
+    });
+    Object.assign(MESSAGES.ja, {
+        'perm.title': 'カメラとマイクを許可',
+        'perm.text': 'Lensvia は撮影にカメラを、音声付きで録画するためにマイクを使います。許可は一度だけです。',
+        'perm.allow': 'アクセスを許可',
+        'perm.later': '後で',
+        'perm.checking': '権限を確認中…',
+        'perm.granted': '権限の準備ができました',
+        'perm.denied': '権限が許可されていません。「設定」→「Lensvia」で有効にしてください。',
+        'perm.cameraDenied': 'カメラの権限がありません。「設定」→「Lensvia」で有効にしてください。',
+        'perm.micDenied': 'マイクの権限がありません。「設定」→「Lensvia」で有効にしてください。',
+        'perm.captureHint': 'マイクがないと、動画は音声なしで保存されます。'
+    });
+
     let currentLang = null;
 
     function normalizeLang(code) {

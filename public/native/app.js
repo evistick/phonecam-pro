@@ -462,6 +462,8 @@ facingMode: 'environment', // 'user' or 'environment'
         showScreen('menu');
         setMenuTab('home');
         syncSettingsView();
+        bindPermissionGate();
+        showPermissionGate();
 
         monitorBattery();
         document.addEventListener('dblclick', (e) => e.preventDefault());
@@ -537,6 +539,83 @@ facingMode: 'environment', // 'user' or 'environment'
         if (bText) bText.textContent = t(on ? 'home.beautyOn' : 'home.beautyOff');
         const bPill = $('#home-status-beauty');
         if (bPill) bPill.classList.toggle('on', on);
+    }
+
+    // ─── Permisos de cámara y micrófono ─────────────────────
+    // iOS solo muestra cada diálogo una vez. Si el micrófono se queda sin
+    // conceder, los videos se graban sin sonido y no hay forma de saberlo
+    // hasta reproducirlos; por eso se piden juntos al primer arranque.
+    const PERMISSIONS_OK_KEY = 'lensvia-permissions-ok';
+
+    function permissionsGranted() {
+        try { return localStorage.getItem(PERMISSIONS_OK_KEY) === '1'; } catch (e) { return false; }
+    }
+
+    function markPermissionsGranted() {
+        try { localStorage.setItem(PERMISSIONS_OK_KEY, '1'); } catch (e) { /* noop */ }
+    }
+
+    function setPermissionStatus(text) {
+        const status = $('#perm-status');
+        if (status) status.textContent = text || '';
+    }
+
+    function bindPermissionGate() {
+        const gate = $('#perm-gate');
+        const allow = $('#perm-allow');
+        const skip = $('#perm-skip');
+        if (!gate || !allow || !skip) return;
+        allow.addEventListener('click', () => { requestStartupPermissions(); });
+        skip.addEventListener('click', () => gate.classList.add('hidden'));
+    }
+
+    function showPermissionGate() {
+        const gate = $('#perm-gate');
+        if (!gate || permissionsGranted()) return;
+        gate.classList.remove('hidden');
+    }
+
+    async function requestStartupPermissions() {
+        const gate = $('#perm-gate');
+        const allow = $('#perm-allow');
+        if (!gate) return;
+        if (allow) allow.disabled = true;
+        setPermissionStatus(t('perm.checking'));
+        let micOk = false;
+        let camOk = false;
+        // Primero el micrófono: iOS descarta el segundo diálogo si ya hay uno
+        // abierto, y el micrófono es justo lo que faltaba para el audio.
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            try {
+                const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+                micOk = true;
+                mic.getTracks().forEach((track) => { try { track.stop(); } catch (e) { /* noop */ } });
+            } catch (e) {
+                micOk = false;
+            }
+            // Margen para que iOS cierre el diálogo del micrófono antes de
+            // abrir el de la cámara.
+            await new Promise((resolve) => setTimeout(resolve, 450));
+            try {
+                const cam = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'user' }
+                });
+                camOk = true;
+                cam.getTracks().forEach((track) => { try { track.stop(); } catch (e) { /* noop */ } });
+            } catch (e) {
+                camOk = false;
+            }
+        }
+        if (allow) allow.disabled = false;
+        if (micOk && camOk) {
+            markPermissionsGranted();
+            setPermissionStatus(t('perm.granted'));
+            setTimeout(() => gate.classList.add('hidden'), 900);
+            return;
+        }
+        if (!micOk && !camOk) setPermissionStatus(t('perm.denied'));
+        else if (!micOk) setPermissionStatus(t('perm.micDenied'));
+        else setPermissionStatus(t('perm.cameraDenied'));
     }
 
     // ─── Escáner QR (sincronizar con la app de escritorio) ─
@@ -2450,8 +2529,14 @@ facingMode: 'environment', // 'user' or 'environment'
 
     function captureVideoProfiles(wantVideo) {
         if (wantVideo) {
+            // 1080p60 es el objetivo. WebKit en iOS se queda con el primer
+            // formato de AVFoundation para cada tamaño: si el preset 1080p
+            // solo expone 30 fps, se pide 4K/1440p a 60 y el canvas ya reduce
+            // a 1080p (misma nitidez que la cámara, sin límite de WebKit).
             return [
                 { width: 1920, height: 1080, frameRate: 60 },
+                { width: 3840, height: 2160, frameRate: 60 },
+                { width: 2560, height: 1440, frameRate: 60 },
                 { width: 1280, height: 720, frameRate: 60 },
                 { width: 1920, height: 1080, frameRate: 30 },
                 { width: 1280, height: 720, frameRate: 30 }
@@ -2510,6 +2595,13 @@ facingMode: 'environment', // 'user' or 'environment'
             } catch (e) {
                 lastError = e;
                 const name = e && e.name;
+                // Si falló una restricción de audio (por ejemplo echoCancellation
+                // en un iPhone que no la admite), se prueba el siguiente audio
+                // con el mismo perfil de video en vez de descartarlo.
+                const constraint = String((e && e.constraint) || '');
+                if (/echo|cancel|noise|gain/i.test(constraint)) {
+                    continue;
+                }
                 // Si el perfil de vídeo pedido no existe o faltan permisos,
                 // cambiar el audio no ayuda: pasar al siguiente perfil.
                 if (name === 'OverconstrainedError' || name === 'NotAllowedError'
@@ -2630,6 +2722,15 @@ facingMode: 'environment', // 'user' or 'environment'
             el.textContent = '';
             el.classList.add('hidden');
             return;
+        }
+        // La grabación nunca supera 1920 px de lado largo (el canvas reduce
+        // 4K a 1080p), así que el badge no debe anunciar "4K" si el clip sale
+        // a 1080p.
+        const longest = Math.max(w, h);
+        if (longest > 1920) {
+            const scale = 1920 / longest;
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
         }
         const short = Math.min(w, h);
         const label = short >= 2000 ? '4K' : short >= 1000 ? '1080p' : short >= 700 ? '720p' : `${short}p`;
@@ -2923,6 +3024,20 @@ facingMode: 'environment', // 'user' or 'environment'
         let fallback = null;
         let fallbackScore = -1;
         let lastError = null;
+        const tries = [];
+        state.captureCameraTries = tries;
+        const noteTry = (profile, how, result, settings, error) => {
+            const got = settings && settings.width
+                ? `${settings.width}x${settings.height}@${Math.round(Number(settings.frameRate) || 0)}`
+                : '';
+            tries.push({
+                want: `${profile.width}x${profile.height}@${profile.frameRate}`,
+                how,
+                result,
+                got,
+                error: error ? (error.name || String(error.message || error)) : ''
+            });
+        };
         const dismiss = (candidate) => {
             if (!candidate) return;
             try {
@@ -2950,13 +3065,16 @@ facingMode: 'environment', // 'user' or 'environment'
                     frameRate: { ideal: profile.frameRate, max: profile.frameRate }
                 }
             ];
-            for (const video of variants) {
+            for (let vi = 0; vi < variants.length; vi++) {
+                const video = variants[vi];
+                const how = vi === 0 ? 'exact' : 'ideal';
                 if (token !== state.captureStartToken || state.mode !== 'capture') return;
                 let candidate = null;
                 try {
                     candidate = await openCaptureCamera(video);
                 } catch (e) {
                     lastError = e;
+                    noteTry(profile, how, 'error', null, e);
                     continue;
                 }
                 if (token !== state.captureStartToken || state.mode !== 'capture') {
@@ -2971,9 +3089,11 @@ facingMode: 'environment', // 'user' or 'environment'
                 const vTrack = candidate.getVideoTracks()[0];
                 const settings = vTrack && vTrack.getSettings ? vTrack.getSettings() : {};
                 if (captureSettingsMatchProfile(settings, profile)) {
+                    noteTry(profile, how, 'ok', settings, null);
                     stream = candidate;
                     break outer;
                 }
+                noteTry(profile, how, 'mismatch', settings, null);
                 // Respaldo por si ningún perfil coincide exactamente: guardar
                 // las restricciones del mejor flujo real y cerrarlo mientras se
                 // prueban los demás (no dejar dos sesiones de cámara abiertas).
@@ -3532,11 +3652,18 @@ facingMode: 'environment', // 'user' or 'environment'
             ? state.captureRawStream.getVideoTracks()[0]
             : null;
         const s = track && track.getSettings ? track.getSettings() : {};
+        let caps = {};
+        try {
+            caps = track && track.getCapabilities ? track.getCapabilities() : {};
+        } catch (e) { caps = {}; }
         return {
             cameraWidth: Number(s.width) || 0,
             cameraHeight: Number(s.height) || 0,
             cameraFps: Math.round(Number(s.frameRate) || 0),
-            cameraFacing: s.facingMode || state.captureFacing || ''
+            cameraFacing: s.facingMode || state.captureFacing || '',
+            cameraMaxFps: Math.round(Number(caps.frameRate && caps.frameRate.max) || 0),
+            cameraMaxWidth: Number(caps.width && caps.width.max) || 0,
+            cameraTries: (state.captureCameraTries || []).slice(0, 18)
         };
     }
 
@@ -4126,13 +4253,28 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
     // EncodedAudioChunk (el sample buffer de CoreMedia llega sin duración), y
     // mp4-muxer lanza un error si la duración no es un número: sin este
     // cálculo el MP4 se quedaba con la pista de audio vacía y sin sonido.
+    // WebKit puede devolver las tramas AAC con cabecera ADTS (7 o 9 bytes) en
+    // lugar de la trama cruda que espera un MP4. Si no se quita, el muxer
+    // escribe datos inválidos y el video se reproduce mudo.
+    function stripAdtsFraming(data) {
+        if (data && data.length >= 7 && data[0] === 0xFF && (data[1] & 0xF6) === 0xF0) {
+            const headerLen = (data[1] & 0x01) ? 7 : 9;
+            const frameLen = ((data[3] & 0x03) << 11) | (data[4] << 3) | (data[5] >> 5);
+            if (frameLen === data.length && data.length > headerLen) {
+                return data.subarray(headerLen);
+            }
+        }
+        return data;
+    }
+
     function muxCaptureAudioChunk(session, chunk) {
         if (!chunk || !chunk.byteLength) return;
         try {
             const sampleRate = session.audioSampleRate || 48000;
             const frameDurationUs = 1024 * 1000000 / sampleRate;
-            const data = new Uint8Array(chunk.byteLength);
+            let data = new Uint8Array(chunk.byteLength);
             chunk.copyTo(data);
+            data = stripAdtsFraming(data);
             const type = chunk.type === 'delta' ? 'delta' : 'key';
             const timestamp = session.audioMuxTimestampUs || 0;
             session.muxer.addAudioChunkRaw(data, type, timestamp, frameDurationUs);
@@ -4453,6 +4595,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             encoded: session.encodedChunks,
             audio: session.audioEncoded || 0,
             audioError: session.audioError || '',
+            audioApi: typeof window.AudioEncoder === 'function' ? 'webcodecs' : 'none',
             peak: Number(session.audioPeak) || 0,
             bytes: blob ? blob.size : 0,
             error: session.error || '',

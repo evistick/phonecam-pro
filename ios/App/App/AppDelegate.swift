@@ -7,6 +7,7 @@ import AVFoundation
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
     var window: UIWindow?
+    private var mediaPermissionsRequested = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Sesión de audio: el móvil hace de micrófono en streaming, así que
@@ -16,23 +17,34 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker])
         try? session.setActive(true)
-        requestMediaPermissions()
         return true
     }
 
-    // Pide cámara y micrófono al abrir la app: iOS muestra su diálogo nativo
-    // ("Lensvia" desea acceder a la cámara / al micrófono) una sola vez.
-    // Después, getUserMedia en el WKWebView ya no vuelve a preguntar.
+    // Pide cámara y micrófono cuando la app ya está en primer plano. Hacerlo
+    // en didFinishLaunching hacía que iOS ignorara el diálogo del micrófono:
+    // la app aún no estaba activa y el permiso se quedaba sin conceder, por
+    // eso los videos se guardaban sin sonido.
+    private func requestMediaPermissionsIfNeeded() {
+        guard !mediaPermissionsRequested else { return }
+        mediaPermissionsRequested = true
+        // Pequeña espera: el primer diálogo no debe competir con la escena.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.requestMediaPermissions()
+        }
+    }
+
     private func requestMediaPermissions() {
         let askMicrophone = {
-            if #available(iOS 17.0, *) {
-                if AVAudioApplication.shared.recordPermission == .undetermined {
-                    AVAudioApplication.requestRecordPermission { _ in }
-                }
-            } else {
-                let audioSession = AVAudioSession.sharedInstance()
-                if audioSession.recordPermission == .undetermined {
-                    audioSession.requestRecordPermission { _ in }
+            DispatchQueue.main.async {
+                if #available(iOS 17.0, *) {
+                    if AVAudioApplication.shared.recordPermission == .undetermined {
+                        AVAudioApplication.requestRecordPermission { _ in }
+                    }
+                } else {
+                    let audioSession = AVAudioSession.sharedInstance()
+                    if audioSession.recordPermission == .undetermined {
+                        audioSession.requestRecordPermission { _ in }
+                    }
                 }
             }
         }
@@ -41,7 +53,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             // Encadenado: el diálogo del micrófono va después del de la cámara
             // para que iOS no descarte el segundo por estar el primero abierto.
             AVCaptureDevice.requestAccess(for: .video) { _ in
-                DispatchQueue.main.async { askMicrophone() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    askMicrophone()
+                }
             }
         } else {
             askMicrophone()
@@ -64,6 +78,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        requestMediaPermissionsIfNeeded()
     }
 
     func applicationWillTerminate(_ application: UIApplication) {
