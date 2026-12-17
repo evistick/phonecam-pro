@@ -232,17 +232,24 @@ class LensviaRTC {
 
         // Set encoding parameters for high quality, priorizando fluidez:
         // si la red se satura, baja resolución antes que cuadros.
+        // setParameters es best-effort: en WKWebView puede rechazar un
+        // parámetro y antes eso abortaba el addStreamAndOffer SIN enviar la
+        // oferta (el PC se quedaba esperando la cámara para siempre).
         const senders = this.peerConnection.getSenders();
         for (const sender of senders) {
             if (sender.track && sender.track.kind === 'video') {
-                const params = sender.getParameters();
-                if (!params.encodings) params.encodings = [{}];
-                params.encodings[0].maxBitrate = LENSVIA.BITRATE.ultra * 1000;
-                params.encodings[0].maxFramerate = 60;
                 try {
-                    params.encodings[0].degradationPreference = 'maintain-framerate';
-                } catch (e) {}
-                await sender.setParameters(params);
+                    const params = sender.getParameters();
+                    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+                    params.encodings[0].maxBitrate = LENSVIA.BITRATE.ultra * 1000;
+                    params.encodings[0].maxFramerate = 60;
+                    try {
+                        params.encodings[0].degradationPreference = 'maintain-framerate';
+                    } catch (e) {}
+                    await sender.setParameters(params);
+                } catch (e) {
+                    console.warn('No se aplicaron límites de video:', e);
+                }
             }
         }
 

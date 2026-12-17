@@ -70,6 +70,7 @@
     // ─── Estado ────────────────────────────────────────────
     const b = {
         active: false,
+        gen: 0,
         raf: 0,
         params: { smooth: 40, glow: 40, sharp: 0, faceMode: true },
         rawStream: null,
@@ -1039,6 +1040,7 @@
         async start(opts) {
             if (b.active) return b.outTrack;
             if (!initGL()) return null;
+            const gen = ++b.gen;
             b.params = {
                 smooth: (opts.smooth === undefined ? 40 : opts.smooth),
                 glow: (opts.glow === undefined ? 40 : opts.glow),
@@ -1078,11 +1080,15 @@
 
             if (b.params.faceMode) {
                 const ok = await ensureDetector();
+                // Se cerró el motor o se pidió otro arranque mientras cargaba
+                // MediaPipe: este arranque viejo no debe reactivar nada.
+                if (gen !== b.gen) return null;
                 if (!ok) {
                     if (root.dispatchEvent) root.dispatchEvent(new CustomEvent('beauty-detector-unavailable'));
                     return null;
                 }
             }
+            if (gen !== b.gen) return null;
 
             ensureOutStream(opts.fps || 60);
             // Dimensiona el canvas ya (si el track informa tamaño) para que el
@@ -1126,6 +1132,7 @@
 
         stop() {
             b.active = false;
+            b.gen++;
             if (b.raf) cancelAnimationFrame(b.raf);
             b.raf = 0;
             if (b.outTrack) { try { b.outTrack.stop(); } catch (e) {} }

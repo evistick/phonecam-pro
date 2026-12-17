@@ -54,6 +54,8 @@ facingMode: 'environment', // 'user' or 'environment'
         // Motor de belleza activo: 'v2' (WebGL2) o 'v1' (fallback).
         beautyEngine: null,
         beautyStarting: false,
+        beautyStartToken: 0,
+        cameraToken: 0,
         captureBeautyEngine: null,
 
         // Main menu / screens: 'menu' | 'scan' | 'capture'
@@ -758,14 +760,30 @@ facingMode: 'environment', // 'user' or 'environment'
         }
 
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                audio: false,
-                video: {
-                    facingMode: { ideal: 'environment' },
-                    width: { ideal: 1920 },
-                    height: { ideal: 1080 }
+            let stream = null;
+            let lastErr = null;
+            // Si iOS aún no soltó la cámara (permisos, sesión anterior), se
+            // reintenta un momento antes de rendirse.
+            for (let i = 0; i < 4; i++) {
+                if (token !== qrToken) return;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        audio: false,
+                        video: {
+                            facingMode: { ideal: 'environment' },
+                            width: { ideal: 1920 },
+                            height: { ideal: 1080 }
+                        }
+                    });
+                    break;
+                } catch (e) {
+                    lastErr = e;
+                    const busy = e && (e.name === 'NotReadableError' || e.name === 'AbortError' || e.name === 'NotReadyError');
+                    if (!busy || i === 3) throw e;
+                    await new Promise((r) => setTimeout(r, 350 * (i + 1)));
                 }
-            });
+            }
+            if (!stream) throw lastErr || new Error('Camera unavailable');
             if (token !== qrToken) {
                 stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (e) { /* noop */ } });
                 return;
@@ -779,7 +797,7 @@ facingMode: 'environment', // 'user' or 'environment'
             scanQrFrame(token);
         } catch (e) {
             console.warn('QR camera error:', e);
-            setQrHint(t('native.qrCameraError'), 'error');
+            if (token === qrToken) setQrHint(t('native.qrCameraError'), 'error');
         }
     }
 
@@ -791,7 +809,10 @@ facingMode: 'environment', // 'user' or 'environment'
             qrStream = null;
         }
         const video = $('#qr-video');
-        if (video) video.srcObject = null;
+        if (video) {
+            try { video.pause(); } catch (e) { /* noop */ }
+            video.srcObject = null;
+        }
         const overlay = $('#qr-overlay');
         if (overlay) overlay.classList.add('hidden');
         document.body.classList.remove('qr-open');
@@ -862,13 +883,39 @@ facingMode: 'environment', // 'user' or 'environment'
         resetSocket();
         state.serverUrl = null;
 
-        // Si la sesión anterior ya había encendido la cámara, se apaga: la
-        // nueva sala necesita su propio stream/WebRTC limpio.
+        // Cualquier apertura de cámara o de belleza de la sesión anterior queda
+        // invalidada: si llega tarde, no debe pisar la cámara nueva ni dejar
+        // tracks viejos reteniendo el hardware en iOS.
+        state.cameraToken++;
+        state.beautyStartToken++;
+        state.beautyStarting = false;
+
+        // Si la sesión anterior seguía viva (cámara, belleza o WebRTC), se
+        // cierra del todo: un track crudo de belleza reteniendo la cámara o un
+        // peer viejo hacía que el nuevo getUserMedia fallara en iOS.
+        for (const id of Object.keys(state.rtcs)) {
+            try { state.rtcs[id].close(); } catch (e) { /* noop */ }
+            delete state.rtcs[id];
+        }
+        state.knownPeers.clear();
+        if (state.beautyOn || state.beautyEngine) {
+            try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
+        }
+        state.beautyOn = false;
+        if (state.audioContext) {
+            try { state.audioContext.close(); } catch (e) { /* noop */ }
+            state.audioContext = null;
+            state.gainNode = null;
+        }
+        if (state.rawVideoTrack) {
+            try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ }
+            state.rawVideoTrack = null;
+        }
         if (state.stream) {
             try { state.stream.getTracks().forEach((tr) => tr.stop()); } catch (e) { /* noop */ }
             state.stream = null;
-            if (localVideo) localVideo.srcObject = null;
         }
+        if (localVideo) localVideo.srcObject = null;
 
         const input = $('#server-input');
         if (input) input.value = port && port !== String(NATIVE_HTTP_PORT) ? `${host}:${port}` : host;
@@ -888,9 +935,11 @@ facingMode: 'environment', // 'user' or 'environment'
         showScreen('connect');
         syncHomeStatus();
         showStatus(t('native.qrSynced'), 'success');
+        // Margen para que iOS libere la cámara del escáner antes de pedir la
+        // del streaming (si no, el primer getUserMedia puede dar NotReadable).
         setTimeout(() => {
             if (state.screen === 'connect') connect();
-        }, 420);
+        }, 650);
         return true;
     }
 
@@ -953,6 +1002,9 @@ facingMode: 'environment', // 'user' or 'environment'
     // Cierra socket, WebRTC y cámara SIN borrar la sala guardada: así al
     // volver a "Cámara para escanear" desde el menú se reconecta solo.
     function teardownScanSession() {
+        state.cameraToken++;
+        state.beautyStartToken++;
+        state.beautyStarting = false;
         if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
         if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
 
@@ -967,10 +1019,10 @@ facingMode: 'environment', // 'user' or 'environment'
             state.socket = null;
         }
 
-        if (state.beautyOn) {
+        if (state.beautyOn || state.beautyEngine) {
             try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
-            state.beautyOn = false;
         }
+        state.beautyOn = false;
         if (state.rawVideoTrack) {
             try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ }
             state.rawVideoTrack = null;
@@ -996,10 +1048,22 @@ facingMode: 'environment', // 'user' or 'environment'
     // Vuelve a la pantalla de conexión y detiene cualquier cámara que haya
     // quedado activa tras una conexión fallida.
     function returnToConnect() {
+        state.cameraToken++;
+        state.beautyStartToken++;
+        state.beautyStarting = false;
+        if (state.beautyOn || state.beautyEngine) {
+            try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
+        }
+        state.beautyOn = false;
+        if (state.rawVideoTrack) {
+            try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ }
+            state.rawVideoTrack = null;
+        }
         if (state.stream) {
             try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
             state.stream = null;
         }
+        if (localVideo) localVideo.srcObject = null;
         showScreen('connect');
     }
 
@@ -1346,12 +1410,15 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     // Abre la cámara sí o sí: intenta lo pedido y solo degrada si falla.
+    // El audio va en variantes: primero sin procesado (WebRTC limpio), luego
+    // genérico y al final sin micrófono. Si el micro está denegado o iOS no
+    // admite echoCancellation, la cámara en vivo igual arranca para transmitir.
     async function openCameraStream(prefs) {
-        const audioPrefs = {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false
-        };
+        const audioVariants = [
+            { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+            true,
+            false
+        ];
         const attempts = [
             prefs,
             { facingMode: state.facingMode, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
@@ -1360,10 +1427,38 @@ facingMode: 'environment', // 'user' or 'environment'
             true
         ];
         let lastErr = null;
+        outer:
         for (const video of attempts) {
-            try {
-                return await navigator.mediaDevices.getUserMedia({ video, audio: audioPrefs });
-            } catch (e) { lastErr = e; }
+            for (const audio of audioVariants) {
+                try {
+                    const constraints = audio ? { video, audio } : { video };
+                    return await navigator.mediaDevices.getUserMedia(constraints);
+                } catch (e) {
+                    lastErr = e;
+                    const name = e && e.name;
+                    const constraint = String((e && e.constraint) || '');
+                    // Falló solo el audio (permiso o restricción no admitida):
+                    // probar el siguiente audio con el mismo video.
+                    if (audio) {
+                        const audioConstraint = /echo|cancel|noise|gain|audio/i.test(constraint);
+                        const videoConstraint = /width|height|frame|facing|aspect|video/i.test(constraint);
+                        if (name === 'NotAllowedError' || name === 'SecurityError' ||
+                            name === 'NotFoundError' || name === 'TypeError' ||
+                            audioConstraint || (name === 'OverconstrainedError' && !videoConstraint)) {
+                            continue;
+                        }
+                    }
+                    // Cámara ocupada (p. ej. recién cerrado el escáner QR) o
+                    // permiso de cámara denegado: otro perfil no ayuda ahora;
+                    // se sale para que openCameraWhenAllowed espere y reintente.
+                    if (name === 'NotReadableError' || name === 'AbortError' ||
+                        name === 'NotReadyError' || name === 'NotAllowedError' ||
+                        name === 'SecurityError') {
+                        break outer;
+                    }
+                    break;
+                }
+            }
         }
         throw lastErr;
     }
@@ -1400,9 +1495,12 @@ facingMode: 'environment', // 'user' or 'environment'
     // auto-join llega mientras el usuario aún está respondiendo al diálogo,
     // getUserMedia puede fallar con NotAllowedError. En vez de rendirse, se
     // reintenta unos segundos: al aceptar, la cámara arranca sola.
-    async function openCameraWhenAllowed(prefs) {
+    async function openCameraWhenAllowed(prefs, token) {
         let lastErr = null;
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 8; i++) {
+            // Si mientras esperaba se cambió de QR, se salió del modo o se
+            // reemplazó la petición, no se abre una cámara huérfana.
+            if (token !== undefined && (token !== state.cameraToken || state.mode !== 'scan')) return null;
             try {
                 return await openCameraStream(prefs);
             } catch (e) {
@@ -1410,6 +1508,7 @@ facingMode: 'environment', // 'user' or 'environment'
                 const esperando = e && (
                     e.name === 'NotAllowedError' ||
                     e.name === 'NotReadableError' ||
+                    e.name === 'NotReadyError' ||
                     e.name === 'AbortError'
                 );
                 if (!esperando) throw e;
@@ -1421,25 +1520,32 @@ facingMode: 'environment', // 'user' or 'environment'
 
     async function startCamera() {
         if (state.mode !== 'scan') return;
+        const token = ++state.cameraToken;
 
         // Activar la pantalla de cámara de inmediato.
         showScreen('camera');
 
         try {
             const res = LENSVIA.RESOLUTIONS[state.currentResolution];
-            state.stream = await openCameraWhenAllowed({
+            const stream = await openCameraWhenAllowed({
                 facingMode: state.facingMode,
                 width: { ideal: res.width },
                 height: { ideal: res.height },
                 frameRate: { ideal: state.currentFPS }
-            });
-            if (state.mode !== 'scan') {
-                state.stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* noop */ } });
-                state.stream = null;
+            }, token);
+            if (!stream) return;
+            if (token !== state.cameraToken || state.mode !== 'scan') {
+                try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* noop */ }
                 return;
             }
+            state.stream = stream;
             localVideo.srcObject = state.stream;
-            try { await localVideo.play(); } catch (e) { /* noop */ }
+            // No bloquear el arranque de WebRTC si el play() de WKWebView tarda
+            // en resolver: el stream ya está vivo y se transmite igual.
+            try {
+                const playPromise = localVideo.play();
+                if (playPromise && playPromise.catch) playPromise.catch(() => {});
+            } catch (e) { /* noop */ }
 
             detectCapabilities();
 
@@ -1450,6 +1556,7 @@ facingMode: 'environment', // 'user' or 'environment'
             // según cómo esté sostenido el teléfono) y se queda escuchando
             // los giros mientras dure la conexión.
             await applyOrientation(state.orientation);
+            if (token !== state.cameraToken || state.mode !== 'scan' || state.stream !== stream) return;
             syncQualityUI();
             watchDeviceOrientation();
 
@@ -1467,6 +1574,9 @@ facingMode: 'environment', // 'user' or 'environment'
             }
 
         } catch (err) {
+            // Una apertura vieja que falla tarde no debe tapar ni cambiar a la
+            // pantalla de conexión de la sesión nueva.
+            if (token !== state.cameraToken) return;
             console.error('Camera error:', err);
             // Si iOS denegó el permiso, se explica dónde activarlo; al volver
             // a conectar la app lo reintenta sola (el prompt real ya lo mostró iOS).
@@ -1557,7 +1667,9 @@ facingMode: 'environment', // 'user' or 'environment'
             const cap = (LENSVIA.BITRATE_BY_RES && LENSVIA.BITRATE_BY_RES[state.currentResolution])
                 || LENSVIA.BITRATE.high * 1000;
             rtc.setVideoLimits({ maxBitrate: cap, maxFramerate: state.currentFPS }).catch(() => {});
-        }).catch(() => {});
+        }).catch((e) => {
+            console.warn('Offer failed:', e);
+        });
     }
 
     function removePeer(peerId) {
@@ -1583,6 +1695,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     // ─── Audio Processing ───────────────────────────────────
     function setupAudioProcessing() {
+        if (!state.stream || !state.stream.getAudioTracks().length) return;
         try {
             state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             const source = state.audioContext.createMediaStreamSource(state.stream);
@@ -1619,18 +1732,11 @@ facingMode: 'environment', // 'user' or 'environment'
 
         const res = LENSVIA.RESOLUTIONS[state.currentResolution];
         try {
-            state.stream = await navigator.mediaDevices.getUserMedia({
-                video: {
-                    facingMode: state.facingMode,
-                    width: { ideal: res.width },
-                    height: { ideal: res.height },
-                    frameRate: { ideal: state.currentFPS }
-                },
-                audio: {
-                    echoCancellation: false,
-                    noiseSuppression: false,
-                    autoGainControl: false
-                }
+            state.stream = await openCameraStream({
+                facingMode: state.facingMode,
+                width: { ideal: res.width },
+                height: { ideal: res.height },
+                frameRate: { ideal: state.currentFPS }
             });
 
             localVideo.srcObject = state.stream;
@@ -1681,6 +1787,7 @@ facingMode: 'environment', // 'user' or 'environment'
 
     async function startBeauty() {
         if (state.beautyOn || state.beautyStarting || !state.stream) return;
+        const token = ++state.beautyStartToken;
         state.beautyStarting = true;
         const rawStream = state.stream;
         const rawV = rawStream.getVideoTracks()[0];
@@ -1720,7 +1827,7 @@ facingMode: 'environment', // 'user' or 'environment'
         }
         // Si el detector no cargó o se salió del modo cámara mientras cargaba,
         // se detiene el track procesado para no reactivar una sesión cerrada.
-        if (track && (state.stream !== rawStream || !state.beautyConfig.on)) {
+        if (track && (state.stream !== rawStream || !state.beautyConfig.on || token !== state.beautyStartToken)) {
             try {
                 if (engine === 'v2') LensviaBeauty2.stop();
                 else if (engine === 'v1') LensviaBeauty.stop();
@@ -1729,12 +1836,16 @@ facingMode: 'environment', // 'user' or 'environment'
             engine = null;
         }
         if (!track) {
-            state.beautyEngine = null;
-            state.beautyStarting = false;
-            // Si se descartó el arranque por un cambio de cámara o de sesión
-            // mientras cargaba el detector, se reintenta con el stream actual.
-            if (state.beautyConfig.on && state.stream && state.stream !== rawStream) {
-                setTimeout(() => { startBeauty(); }, 0);
+            // Solo se limpia el estado si este arranque sigue siendo el vigente:
+            // uno viejo que termina tarde no debe pisar la sesión nueva.
+            if (token === state.beautyStartToken) {
+                state.beautyEngine = null;
+                state.beautyStarting = false;
+                // Si se descartó el arranque por un cambio de cámara o de sesión
+                // mientras cargaba el detector, se reintenta con el stream actual.
+                if (state.beautyConfig.on && state.stream && state.stream !== rawStream) {
+                    setTimeout(() => { startBeauty(); }, 0);
+                }
             }
             return;
         }
@@ -1755,7 +1866,14 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     function stopBeauty() {
-        if (!state.beautyOn) return;
+        state.beautyStartToken++;
+        state.beautyStarting = false;
+        if (!state.beautyOn) {
+            if (state.beautyEngine) {
+                try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
+            }
+            return;
+        }
         const processedStream = state.stream;
         const audioTracks = processedStream ? processedStream.getAudioTracks() : [];
         const rawV = stopLiveBeautyEngine() || state.rawVideoTrack;
@@ -1852,12 +1970,11 @@ facingMode: 'environment', // 'user' or 'environment'
     function applyBeautyConfig(cfg) {
         state.beautyConfig = Object.assign({}, state.beautyConfig, cfg);
         saveBeautyConfig();
-        if (cfg.on && !state.beautyOn) {
-            startBeauty();
-        } else if (!cfg.on && state.beautyOn) {
+        if (cfg.on) {
+            if (!state.beautyOn) startBeauty();
+            else configureLiveBeautyEngine(state.beautyConfig);
+        } else if (state.beautyOn || state.beautyStarting || state.beautyEngine) {
             stopBeauty();
-        } else if (state.beautyOn) {
-            configureLiveBeautyEngine(state.beautyConfig);
         }
         syncFilterSheet();
     }
