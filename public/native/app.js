@@ -1173,6 +1173,12 @@ facingMode: 'environment', // 'user' or 'environment'
                 try { localStorage.removeItem(LAST_TS_KEY); } catch (e) { /* noop */ }
                 return;
             }
+            if (response && response.roomId && String(response.roomId).toUpperCase() !== state.roomId) {
+                state.roomId = String(response.roomId).toUpperCase();
+                saveRoom(state.roomId, state.roomKey);
+                const ri = $('#room-input');
+                if (ri) ri.value = state.roomId;
+            }
             showStatus(t('mobile.connectedStarting'), 'success');
             startCamera();
             registerDevice();

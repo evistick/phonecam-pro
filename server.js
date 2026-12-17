@@ -139,7 +139,7 @@ const io = new Server(server, {
 });
 
 // HTTP fallback server (for the native iPhone app: no TLS needed on LAN)
-const HTTP_PORT = parseInt(process.env.HTTP_PORT || 3001, 10);
+let HTTP_PORT = parseInt(process.env.HTTP_PORT || 3001, 10);
 const httpFallbackServer = http.createServer(app);
 const ioHttp = new Server(httpFallbackServer, {
     cors: { origin: corsOriginAllowed },
@@ -270,6 +270,16 @@ app.get('/api/qrcode/:room', localOnly, async (req, res) => {
         return res.status(429).json({ error: 'Demasiadas peticiones' });
     }
     // La IP se recalcula en vivo para que refleje la red actual.
+    // Si el puerto HTTP auxiliar está cambiando de puerto (ocupado por un
+    // proceso viejo), se espera a que termine antes de generar el QR.
+    if (!httpFallbackServer.listening) {
+        await new Promise((resolve) => {
+            let done = false;
+            const finish = () => { if (!done) { done = true; resolve(); } };
+            httpFallbackServer.once('listening', finish);
+            setTimeout(finish, 1500);
+        });
+    }
     const ip = getServerIP();
     const roomInfo = rooms.get(room);
     const key = roomInfo ? roomInfo.secret : '';
@@ -629,10 +639,31 @@ function attachSocketHandlers(socketServer) {
 
     // Join existing room
     socket.on('join-room', (data, callback) => {
-        const roomId = data.room;
+        let roomId = typeof data.room === 'string' ? data.room.trim().toUpperCase() : '';
         const role = data.role === 'desktop' || data.role === 'monitor' ? data.role : 'mobile';
 
-        const room = rooms.get(roomId);
+        let room = rooms.get(roomId);
+        // Si el código de sala no coincide pero la clave del QR sí es de una
+        // sala activa, se entra a esa sala. Así un QR leído con un carácter
+        // mal o un código antiguo no deja al móvil en "Sala no encontrada".
+        if (!room && typeof data.key === 'string' && data.key) {
+            for (const [id, candidate] of rooms) {
+                if (secretMatches(candidate, data.key)) {
+                    roomId = id;
+                    room = candidate;
+                    break;
+                }
+            }
+            if (!room) {
+                for (const [id, candidate] of rooms) {
+                    if (candidate.pin && String(candidate.pin) === data.key) {
+                        roomId = id;
+                        room = candidate;
+                        break;
+                    }
+                }
+            }
+        }
         if (!room) {
             if (typeof callback === 'function') {
                 callback({ error: 'Room not found' });
@@ -947,18 +978,32 @@ function startServer(cb) {
 
     // El servidor HTTP de la app iPhone antes no tenía manejador de 'error':
     // si el puerto estaba ocupado, el proceso de Electron moría de golpe.
-    httpFallbackServer.on('error', (err) => {
-        if (err && err.code === 'EADDRINUSE') {
-            console.warn(`⚠️  El puerto HTTP ${HTTP_PORT} ya está ocupado: la app iPhone no podrá conectar hasta que se libere.`);
-        } else {
-            console.error('Error del servidor HTTP auxiliar:', err && err.message);
+    // Si 3001 lo tiene un proceso viejo (p. ej. un Lensvia huérfano de una
+    // ejecución anterior), se usa el siguiente puerto libre y el QR apunta a
+    // ese puerto real: antes el móvil acababa conectado al servidor viejo,
+    // que no conocía la sala, y decía "Sala no encontrada".
+    let httpPortRetries = 0;
+    const tryListenHttpFallback = (port) => {
+        HTTP_PORT = port;
+        httpFallbackServer.listen(port, '0.0.0.0', () => {
+            console.log(`🌐 HTTP app server listening on :${HTTP_PORT}`);
+        });
+    };
+    httpFallbackServer.on('error', async (err) => {
+        if (err && err.code === 'EADDRINUSE' && httpPortRetries < 20) {
+            httpPortRetries++;
+            console.warn(`⚠️  El puerto HTTP ${HTTP_PORT} está ocupado; buscando otro para la app iPhone...`);
+            try {
+                const next = await findFreePort(HTTP_PORT + 1);
+                tryListenHttpFallback(next);
+                return;
+            } catch (e) { /* cae al error genérico */ }
         }
+        console.error('Error del servidor HTTP auxiliar:', err && err.message);
     });
 
     // Always listen on the HTTP fallback port for the native app
-    httpFallbackServer.listen(HTTP_PORT, '0.0.0.0', () => {
-        console.log(`🌐 HTTP app server listening on :${HTTP_PORT}`);
-    });
+    tryListenHttpFallback(HTTP_PORT);
 
     // Un 'error' sin manejador tumba el proceso: por eso es 'on' y no 'once'
     // (con 'once' el segundo error ya no tenía a quién avisar).
