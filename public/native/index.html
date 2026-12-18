@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-glass="liquid">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0, viewport-fit=cover">
@@ -8,44 +8,56 @@
     <meta name="apple-mobile-web-app-title" content="Lensvia">
     <meta name="theme-color" content="#000000">
     <title>Lensvia — Cámara</title>
+    <script>
+        try {
+            if (localStorage.getItem('lensvia-glass') === 'classic') {
+                document.documentElement.setAttribute('data-glass', 'classic');
+            }
+        } catch (e) {}
+    </script>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <!-- Main Menu (native iPhone app) -->
     <div id="menu-screen" class="screen active">
-        <div class="menu-orb menu-orb-a" aria-hidden="true"></div>
-        <div class="menu-orb menu-orb-b" aria-hidden="true"></div>
+        <div class="ios-ambient-wash" aria-hidden="true"></div>
 
         <main class="menu-scroll">
             <section id="home-view" class="menu-view">
                 <header class="home-topbar">
                     <div class="home-brand">
                         <img class="app-icon menu-app-icon" src="icon.png" alt="Lensvia">
-                        <span class="home-brand-name">Lensvia</span>
+                        <div class="home-brand-copy">
+                            <h1 class="home-brand-name">Lensvia</h1>
+                        </div>
                     </div>
                 </header>
 
                 <div class="home-pills">
                     <button id="home-status-pc" class="status-pill" type="button">
-                        <span class="status-pill-dot"></span>
+                        <span class="status-pill-dot" aria-hidden="true"></span>
                         <span class="status-pill-text" id="home-pc-text" data-i18n="home.pcOffline">PC sin conectar</span>
                     </button>
                     <button id="home-status-beauty" class="status-pill" type="button">
-                        <span class="status-pill-icon">✨</span>
+                        <span class="status-pill-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 3.5 13.7 8.8 19 10.5l-5.3 1.7L12 17.5l-1.7-5.3L5 10.5l5.3-1.7z"/>
+                                <path d="m18.5 16.5.6 1.7 1.7.6-1.7.6-.6 1.7-.6-1.7-1.7-.6 1.7-.6z"/>
+                            </svg>
+                        </span>
                         <span class="status-pill-text" id="home-beauty-text">Belleza off</span>
                     </button>
                 </div>
 
                 <div class="section-label">
                     <span data-i18n="menu.modes">Modos</span>
-                    <span class="section-line"></span>
                 </div>
 
-                <div class="menu-cards">
+                <div class="menu-cards ios-grouped-list">
                     <button id="menu-scan" class="menu-card" type="button">
-                        <span class="menu-card-icon menu-card-icon-scan">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6A2 2 0 0 1 10.4 3.5h3.2a2 2 0 0 1 1.7.9l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
+                        <span class="menu-card-icon menu-card-icon-scan" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.3l.9-1.5A2 2 0 0 1 10.4 3.5h3.2a2 2 0 0 1 1.7 1l.9 1.5h1.3A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
                                 <circle cx="12" cy="12.2" r="3.2"/>
                             </svg>
                         </span>
@@ -53,14 +65,14 @@
                             <strong data-i18n="menu.scanTitle">Usar cámara para PC</strong>
                             <small data-i18n="menu.scanDesc">Conecta tu iPhone al PC y usa la cámara en vivo</small>
                         </span>
-                        <span class="menu-card-chevron">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                        <span class="menu-card-chevron" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
                         </span>
                     </button>
 
                     <button id="menu-capture" class="menu-card" type="button">
-                        <span class="menu-card-icon menu-card-icon-capture">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <span class="menu-card-icon menu-card-icon-capture" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <rect x="3.5" y="5" width="17" height="14" rx="3"/>
                                 <path d="M7.5 5v14M16.5 5v14M3.5 9h4M3.5 15h4M16.5 9h4M16.5 15h4"/>
                             </svg>
@@ -69,87 +81,97 @@
                             <strong data-i18n="menu.captureTitle">Fotos y videos</strong>
                             <small data-i18n="menu.captureDesc">Toma fotos y graba videos con los filtros de Lensvia</small>
                         </span>
-                        <span class="menu-card-chevron">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+                        <span class="menu-card-chevron" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
                         </span>
                     </button>
                 </div>
 
                 <div class="section-label section-label-spaced">
                     <span data-i18n="menu.tools">Herramientas</span>
-                    <span class="section-line"></span>
                 </div>
 
                 <div class="feature-grid">
                     <button id="feature-filter" class="feature-card" type="button" data-i18n-aria="menu.createFilter" aria-label="Crear filtro">
-                        <span class="feature-icon feature-icon-filter">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <span class="feature-icon feature-icon-filter" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18.1l-1.8-5.5L4.7 10.8 10.2 9z"/>
                                 <path d="m18.5 16.5.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
                             </svg>
                         </span>
-                        <strong data-i18n="menu.createFilter">Crear filtro</strong>
-                        <small data-i18n="menu.createFilterDesc">Suavizado y blanqueo</small>
+                        <span class="feature-copy">
+                            <strong data-i18n="menu.createFilter">Crear filtro</strong>
+                            <small data-i18n="menu.createFilterDesc">Suavizado y blanqueo</small>
+                        </span>
                     </button>
 
                     <button id="feature-photo" class="feature-card" type="button" data-i18n-aria="menu.editPhoto" aria-label="Editar foto">
-                        <span class="feature-icon feature-icon-photo">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <rect x="3.5" y="4.5" width="17" height="15" rx="3"/>
-                                <circle cx="9" cy="10" r="1.7"/>
-                                <path d="m4.5 17 4.2-4.2a2 2 0 0 1 2.8 0l2.2 2.2 1.6-1.6a2 2 0 0 1 2.8 0l1.4 1.4"/>
-                            </svg>
-                        </span>
-                        <strong data-i18n="menu.editPhoto">Editar foto</strong>
-                        <small data-i18n="menu.editPhotoDesc">Ajusta y guarda</small>
-                    </button>
-
-                    <button id="feature-video" class="feature-card" type="button" data-i18n-aria="menu.editVideo" aria-label="Editar video">
-                        <span class="feature-icon feature-icon-video">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <rect x="3.5" y="5.5" width="12.5" height="13" rx="2.6"/>
-                                <path d="m16 10.2 4.1-2.3a.7.7 0 0 1 1 .6v7a.7.7 0 0 1-1 .6L16 13.8z"/>
-                            </svg>
-                        </span>
-                        <strong data-i18n="menu.editVideo">Editar video</strong>
-                        <small data-i18n="menu.editVideoDesc">Filtros y color</small>
-                    </button>
-
-                    <button id="quick-qr" class="feature-card" type="button" data-i18n-aria="quick.qr" aria-label="Escanear QR">
-                        <span class="feature-icon feature-icon-qr">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/>
-                                <rect x="7.5" y="7.5" width="9" height="9" rx="2"/>
-                                <path d="M10.5 10.5h3v3h-3z"/>
-                            </svg>
-                        </span>
-                        <strong data-i18n="quick.qr">Escanear QR</strong>
-                        <small data-i18n="quick.qrDesc">Sincroniza con tu PC</small>
-                    </button>
-
-                    <button id="feature-gallery" class="feature-card" type="button" data-i18n-aria="menu.gallery" aria-label="Fotos">
-                        <span class="feature-icon feature-icon-gallery">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <span class="feature-icon feature-icon-photo" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <rect x="3.5" y="4.5" width="17" height="15" rx="3"/>
                                 <circle cx="9" cy="10" r="1.6"/>
                                 <path d="m4.5 17 4.2-4.2a2 2 0 0 1 2.8 0l2.2 2.2 1.6-1.6a2 2 0 0 1 2.8 0l1.4 1.4"/>
                             </svg>
                         </span>
-                        <strong data-i18n="menu.gallery">Fotos</strong>
-                        <small data-i18n="menu.galleryDesc">Galería de Lensvia</small>
+                        <span class="feature-copy">
+                            <strong data-i18n="menu.editPhoto">Editar foto</strong>
+                            <small data-i18n="menu.editPhotoDesc">Ajusta y guarda</small>
+                        </span>
+                    </button>
+
+                    <button id="feature-video" class="feature-card" type="button" data-i18n-aria="menu.editVideo" aria-label="Editar video">
+                        <span class="feature-icon feature-icon-video" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3.5" y="5.5" width="12.5" height="13" rx="2.6"/>
+                                <path d="m16 10.2 4.1-2.3a.7.7 0 0 1 1 .6v7a.7.7 0 0 1-1 .6L16 13.8z"/>
+                            </svg>
+                        </span>
+                        <span class="feature-copy">
+                            <strong data-i18n="menu.editVideo">Editar video</strong>
+                            <small data-i18n="menu.editVideoDesc">Filtros y color</small>
+                        </span>
+                    </button>
+
+                    <button id="quick-qr" class="feature-card" type="button" data-i18n-aria="quick.qr" aria-label="Escanear QR">
+                        <span class="feature-icon feature-icon-qr" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/>
+                                <rect x="7.5" y="7.5" width="9" height="9" rx="2"/>
+                                <path d="M10.5 10.5h3v3h-3z"/>
+                            </svg>
+                        </span>
+                        <span class="feature-copy">
+                            <strong data-i18n="quick.qr">Escanear QR</strong>
+                            <small data-i18n="quick.qrDesc">Sincroniza con tu PC</small>
+                        </span>
+                    </button>
+
+                    <button id="feature-gallery" class="feature-card" type="button" data-i18n-aria="menu.gallery" aria-label="Fotos">
+                        <span class="feature-icon feature-icon-gallery" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3.5" y="4.5" width="17" height="15" rx="3"/>
+                                <circle cx="9" cy="10" r="1.6"/>
+                                <path d="m4.5 17 4.2-4.2a2 2 0 0 1 2.8 0l2.2 2.2 1.6-1.6a2 2 0 0 1 2.8 0l1.4 1.4"/>
+                            </svg>
+                        </span>
+                        <span class="feature-copy">
+                            <strong data-i18n="menu.gallery">Fotos</strong>
+                            <small data-i18n="menu.galleryDesc">Galería de Lensvia</small>
+                        </span>
                     </button>
 
                     <button id="feature-phone-gallery" class="feature-card" type="button" data-i18n-aria="menu.phoneGallery" aria-label="Teléfono">
-                        <span class="feature-icon feature-icon-phone">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <span class="feature-icon feature-icon-phone" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/>
                                 <path d="M10.5 5.5h3M11 18.5h2"/>
                             </svg>
                         </span>
-                        <strong data-i18n="menu.phoneGallery">Teléfono</strong>
-                        <small data-i18n="menu.phoneGalleryDesc">Fotos del carrete</small>
+                        <span class="feature-copy">
+                            <strong data-i18n="menu.phoneGallery">Teléfono</strong>
+                            <small data-i18n="menu.phoneGalleryDesc">Fotos del carrete</small>
+                        </span>
                     </button>
-
                 </div>
 
                 <p class="menu-hint" data-i18n="menu.hint">Elige un modo para empezar</p>
@@ -157,15 +179,18 @@
 
             <section id="settings-view" class="menu-view hidden">
                 <header class="view-header">
-                    <span class="home-eyebrow" data-i18n="settings.eyebrow">Preferencias</span>
                     <h1 data-i18n="settings.title">Configuración</h1>
                     <p class="subtitle" data-i18n="settings.subtitle">Ajusta Lensvia a tu gusto</p>
                 </header>
 
-                <div class="settings-list">
-                    <div class="glass-card settings-row">
-                        <span class="settings-row-icon">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <div class="section-label">
+                    <span data-i18n="settings.eyebrow">Preferencias</span>
+                </div>
+
+                <div class="ios-grouped-list settings-list">
+                    <div class="settings-row">
+                        <span class="settings-row-icon settings-ico-beauty" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18.1l-1.8-5.5L4.7 10.8 10.2 9z"/>
                                 <path d="m18.5 16.5.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>
                             </svg>
@@ -179,9 +204,9 @@
                         </button>
                     </div>
 
-                    <div class="glass-card settings-row">
-                        <span class="settings-row-icon">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <div class="settings-row">
+                        <span class="settings-row-icon settings-ico-lang" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <circle cx="12" cy="12" r="8.5"/>
                                 <path d="M3.5 12h17M12 3.5c2.2 2.3 3.3 5.2 3.3 8.5S14.2 18.2 12 20.5c-2.2-2.3-3.3-5.2-3.3-8.5S9.8 5.8 12 3.5z"/>
                             </svg>
@@ -190,10 +215,38 @@
                             <strong data-i18n="settings.language">Idioma</strong>
                             <small data-i18n="settings.languageDesc">Idioma de la interfaz</small>
                         </span>
-                        <select id="settings-lang" class="settings-select" data-i18n-aria="settings.language" aria-label="Idioma"></select>
+                        <div class="ios-select-wrap">
+                            <select id="settings-lang" class="settings-select" data-i18n-aria="settings.language" aria-label="Idioma"></select>
+                            <svg class="ios-select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="m8 9 4-4 4 4M8 15l4 4 4-4"/>
+                            </svg>
+                        </div>
                     </div>
 
-                    <div class="glass-card about-card">
+                    <div class="settings-row">
+                        <span class="settings-row-icon settings-ico-glass" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="4" y="4" width="16" height="16" rx="5"/>
+                                <path d="M8.5 9.5c1.6-1.5 4.2-1.8 6.2-.8"/>
+                                <circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/>
+                            </svg>
+                        </span>
+                        <span class="settings-row-text">
+                            <strong>Efecto Liquid Glass</strong>
+                            <small>Cristal translúcido y animaciones líquidas</small>
+                        </span>
+                        <button id="settings-glass" class="ios-switch" type="button" role="switch" aria-checked="true" aria-label="Efecto Liquid Glass">
+                            <span></span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="section-label section-label-spaced">
+                    <span>Lensvia</span>
+                </div>
+
+                <div class="ios-grouped-list">
+                    <div class="about-card">
                         <img class="about-icon" src="icon.png" alt="">
                         <span class="about-text">
                             <strong>Lensvia</strong>
@@ -205,17 +258,19 @@
             </section>
         </main>
 
+        <!-- Native iOS floating capsule tab bar -->
         <nav id="home-nav" class="home-nav" aria-label="Navegación">
+            <span class="nav-liquid-indicator" aria-hidden="true"></span>
             <button id="nav-home" class="nav-item active" type="button" aria-current="page" data-i18n-aria="nav.home" aria-label="Inicio">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M4 10.6 12 4l8 6.6V19a1.9 1.9 0 0 1-1.9 1.9h-3.4V15H9.3v5.9H5.9A1.9 1.9 0 0 1 4 19z"/>
                 </svg>
                 <span data-i18n="nav.home">Inicio</span>
             </button>
 
             <button id="nav-camera" class="nav-camera" type="button" data-i18n-aria="nav.camera" aria-label="Cámara">
-                <span class="nav-camera-btn">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <span class="nav-camera-btn" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1-1.6A2 2 0 0 1 10.4 3.5h3.2a2 2 0 0 1 1.7.9l1 1.6h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/>
                         <circle cx="12" cy="12.2" r="3.2"/>
                     </svg>
@@ -224,7 +279,7 @@
             </button>
 
             <button id="nav-settings" class="nav-item" type="button" data-i18n-aria="nav.settings" aria-label="Configuración">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h9M17 17h3"/>
                     <circle cx="14" cy="7" r="2"/>
                     <circle cx="9" cy="12" r="2"/>
@@ -237,18 +292,25 @@
 
     <!-- Connection Screen -->
     <div id="connect-screen" class="screen">
-        <button id="connect-back" class="screen-back-btn" type="button" data-i18n-aria="menu.back" aria-label="Menú">
-            <span class="screen-back-chevron">‹</span>
-            <span data-i18n="menu.back">Menú</span>
-        </button>
+        <header class="ios-nav-bar">
+            <button id="connect-back" class="screen-back-btn" type="button" data-i18n-aria="menu.back" aria-label="Menú">
+                <svg class="ios-back-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m15 5-7 7 7 7"/>
+                </svg>
+                <span data-i18n="menu.back">Menú</span>
+            </button>
+        </header>
+
         <div id="manual-container" class="connect-container">
-            <img class="app-icon" src="icon.png" alt="Lensvia">
-            <h1>Lensvia</h1>
-            <p class="subtitle" data-i18n="native.subtitle">Conecta tu iPhone al PC</p>
+            <div class="connect-hero">
+                <img class="app-icon" src="icon.png" alt="Lensvia">
+                <h1>Lensvia</h1>
+                <p class="subtitle" data-i18n="native.subtitle">Conecta tu iPhone al PC</p>
+            </div>
 
             <button id="btn-connect-qr" class="connect-qr-btn" type="button">
                 <span class="connect-qr-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M4 9V7.5A2.5 2.5 0 0 1 6.5 5H8"/>
                         <path d="M16 5h1.5A2.5 2.5 0 0 1 20 7.5V9"/>
                         <path d="M20 15v1.5a2.5 2.5 0 0 1-2.5 2.5H16"/>
@@ -261,30 +323,41 @@
                     <strong data-i18n="native.qrScan">Escanear QR del PC</strong>
                     <small data-i18n="native.scanQrDesc">Abre el QR en la app del PC y apunta la cámara</small>
                 </span>
-                <span class="connect-qr-chevron" aria-hidden="true">›</span>
+                <span class="connect-qr-chevron" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+                </span>
             </button>
 
             <div class="connect-or"><span data-i18n="native.orManual">o conecta manualmente</span></div>
 
-            <div class="input-group">
-                <label for="server-input" data-i18n="native.ipLabel">IP de tu PC</label>
-                <div class="input-with-action">
-                    <input type="text" id="server-input" placeholder="192.168.3.6" inputmode="decimal" pattern="[0-9.,:]*" autocomplete="off" autocapitalize="off" spellcheck="false">
-                    <button id="btn-paste-server" class="input-paste-btn" type="button" data-i18n="native.paste">Pegar</button>
+            <div class="ios-form-card">
+                <div class="input-group">
+                    <label for="server-input" data-i18n="native.ipLabel">IP de tu PC</label>
+                    <div class="input-with-action">
+                        <input type="text" id="server-input" placeholder="192.168.3.6" inputmode="decimal" pattern="[0-9.,:]*" autocomplete="off" autocapitalize="off" spellcheck="false">
+                        <button id="btn-paste-server" class="input-paste-btn" type="button" data-i18n="native.paste">Pegar</button>
+                    </div>
+                </div>
+
+                <div class="input-group">
+                    <label for="room-input" data-i18n="native.roomLabel">Código de sala (opcional)</label>
+                    <div class="input-with-action">
+                        <input type="text" id="room-input" class="input-code" placeholder="ABC123 + PIN" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                        <button id="btn-paste-room" class="input-paste-btn" type="button" data-i18n="native.paste">Pegar</button>
+                    </div>
                 </div>
             </div>
 
-            <div class="input-group">
-                <label for="room-input" data-i18n="native.roomLabel">Código de sala (opcional)</label>
-                <div class="input-with-action">
-                    <input type="text" id="room-input" class="input-code" placeholder="ABC123 + PIN" autocomplete="off" autocapitalize="characters" spellcheck="false">
-                    <button id="btn-paste-room" class="input-paste-btn" type="button" data-i18n="native.paste">Pegar</button>
-                </div>
-                <p class="input-hint" data-i18n="native.roomHint">Pega el código completo del PC (código de sala y PIN).</p>
-            </div>
+            <p class="input-hint" data-i18n="native.roomHint">Pega el código completo del PC (código de sala y PIN).</p>
 
-            <button id="connect-btn" class="btn-primary">
-                <span class="btn-icon">🔗</span> <span data-i18n="native.connect">Conectar</span>
+            <button id="connect-btn" class="btn-primary" type="button">
+                <span class="btn-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L11 4.93"/>
+                        <path d="M14 11a5 5 0 0 0-7.07 0l-2.12 2.12a5 5 0 0 0 7.07 7.07L13 19.07"/>
+                    </svg>
+                </span>
+                <span data-i18n="native.connect">Conectar</span>
             </button>
 
             <div id="connect-status" class="status-msg"></div>
@@ -306,11 +379,21 @@
                 <button id="btn-conn-menu" class="status-left" type="button" aria-haspopup="dialog" aria-controls="conn-menu" data-i18n-aria="conn.menuAria" aria-label="Opciones de conexión">
                     <span id="connection-indicator" class="indicator disconnected"></span>
                     <span id="connection-label" data-i18n="conn.disconnected">Desconectado</span>
-                    <span class="status-chevron" aria-hidden="true">⌄</span>
+                    <svg class="status-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m6 9 6 6 6-6"/>
+                    </svg>
                 </button>
                 <div class="status-right">
-                    <span id="battery-icon">🔋</span>
-                    <span id="battery-level">--</span>
+                    <span class="battery-chip">
+                        <span id="battery-icon" class="sr-hook" aria-hidden="true"></span>
+                        <svg class="battery-svg" viewBox="0 0 26 14" fill="none" aria-hidden="true">
+                            <rect x="1" y="2" width="20" height="10" rx="2.6" stroke="currentColor" stroke-width="1.5" opacity="0.8"/>
+                            <rect x="3.2" y="4.2" width="14" height="5.6" rx="1.2" fill="currentColor"/>
+                            <path d="M23 5.2v3.6a1.4 1.4 0 0 0 0-3.6Z" fill="currentColor" opacity="0.6"/>
+                        </svg>
+                        <span id="battery-level">--</span>
+                    </span>
+                    <span class="res-divider" aria-hidden="true"></span>
                     <span id="resolution-label" data-i18n-title="settings.resolutionSent" title="Resolución enviada al PC">--</span>
                 </div>
             </div>
@@ -327,36 +410,98 @@
         <!-- Bottom Controls -->
         <div id="controls-bar">
             <div class="quick-actions">
-                <button id="btn-switch-camera" class="ctrl-btn" data-i18n-title="camera.switch" title="Cambiar cámara">
-                    <span>🔄</span>
+                <button id="btn-switch-camera" class="ctrl-btn" type="button" data-i18n-title="camera.switch" title="Cambiar cámara">
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/>
+                            <path d="M4 3.8V8h4.2"/>
+                            <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/>
+                            <path d="M20 20.2V16h-4.2"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.camera">Cámara</small>
                 </button>
-                <button id="btn-flash" class="ctrl-btn" data-i18n-title="camera.flash" title="Flash">
-                    <span id="flash-icon">⚡</span>
+                <button id="btn-flash" class="ctrl-btn" type="button" data-i18n-title="camera.flash" title="Flash">
+                    <span id="flash-icon" class="sr-hook" aria-hidden="true"></span>
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M13 2 4.5 13H11l-1 9 9.5-12H13l1-8z"/>
+                        </svg>
+                        <svg class="ico-on" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M13 2 4.5 13H11l-1 9 9.5-12H13l1-8z"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.flash">Flash</small>
                 </button>
-                <button id="btn-mic" class="ctrl-btn active" data-i18n-title="camera.mic" title="Micrófono">
-                    <span id="mic-icon">🎤</span>
+                <button id="btn-mic" class="ctrl-btn active" type="button" data-i18n-title="camera.mic" title="Micrófono">
+                    <span id="mic-icon" class="sr-hook" aria-hidden="true"></span>
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg class="ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="9" y="3" width="6" height="11" rx="3"/>
+                            <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4M8.5 21h7"/>
+                        </svg>
+                        <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="m3 3 18 18"/>
+                            <path d="M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.4-1.8"/>
+                            <path d="M5.5 10.5a6.5 6.5 0 0 0 10.9 4.8M18.3 12.2c.1-.5.2-1.1.2-1.7M12 17v4M8.5 21h7"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.mic">Mic</small>
                 </button>
-                <button id="btn-stats" class="ctrl-btn" data-i18n-title="ctrl.statsTitle" title="Estadísticas">
-                    <span>📊</span>
+                <button id="btn-stats" class="ctrl-btn" type="button" data-i18n-title="ctrl.statsTitle" title="Estadísticas">
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 19h16"/>
+                            <rect x="5.5" y="12" width="3" height="7" rx="1"/>
+                            <rect x="10.5" y="7" width="3" height="12" rx="1"/>
+                            <rect x="15.5" y="10" width="3" height="9" rx="1"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.stats">Stats</small>
                 </button>
-                <button id="btn-quick-beauty" class="ctrl-btn" data-i18n-title="ctrl.beautyTitle" title="Belleza (activar/desactivar)">
-                    <span>✨</span>
+                <button id="btn-quick-beauty" class="ctrl-btn" type="button" data-i18n-title="ctrl.beautyTitle" title="Belleza (activar/desactivar)">
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18.1l-1.8-5.5L4.7 10.8 10.2 9z"/>
+                            <path d="m18.5 16.5.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6z"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.beauty">Belleza</small>
                 </button>
-                <button id="btn-fullscreen" class="ctrl-btn" data-i18n-title="video.fullscreen" title="Pantalla completa">
-                    <span id="fullscreen-icon">⛶</span>
+                <button id="btn-fullscreen" class="ctrl-btn" type="button" data-i18n-title="video.fullscreen" title="Pantalla completa">
+                    <span id="fullscreen-icon" class="sr-hook" aria-hidden="true"></span>
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M8 3.5H4.5a1 1 0 0 0-1 1V8M16 3.5h3.5a1 1 0 0 1 1 1V8M8 20.5H4.5a1 1 0 0 1-1-1V16M16 20.5h3.5a1 1 0 0 0 1-1V16"/>
+                        </svg>
+                        <svg class="ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.screen">Pantalla</small>
                 </button>
-                <button id="btn-blackout-quick" class="ctrl-btn" data-i18n-title="ctrl.blackoutTitle" title="Pantalla negra (sigue transmitiendo)">
-                    <span>🌙</span>
+                <button id="btn-blackout-quick" class="ctrl-btn" type="button" data-i18n-title="ctrl.blackoutTitle" title="Pantalla negra (sigue transmitiendo)">
+                    <span id="blackout-icon" class="sr-hook" aria-hidden="true"></span>
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/>
+                        </svg>
+                        <svg class="ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="4"/>
+                            <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.black">Negra</small>
                 </button>
-                <button id="btn-settings" class="ctrl-btn" data-i18n-title="ctrl.settings" title="Ajustes">
-                    <span>⚙️</span>
+                <button id="btn-settings" class="ctrl-btn" type="button" data-i18n-title="ctrl.settings" title="Ajustes">
+                    <span class="ctrl-ico" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h9M17 17h3"/>
+                            <circle cx="14" cy="7" r="2"/>
+                            <circle cx="9" cy="12" r="2"/>
+                            <circle cx="15" cy="17" r="2"/>
+                        </svg>
+                    </span>
                     <small data-i18n="ctrl.settings">Ajustes</small>
                 </button>
             </div>
@@ -365,11 +510,13 @@
         <!-- Settings Scrim -->
         <div id="settings-scrim" class="hidden"></div>
 
-        <!-- Settings Panel -->
+        <!-- Settings Panel (iOS Sheet) -->
         <div id="settings-panel" class="panel hidden">
             <div class="panel-header">
                 <h3 data-i18n="settings.title">Ajustes de Cámara</h3>
-                <button id="btn-close-settings" class="close-btn">✕</button>
+                <button id="btn-close-settings" class="close-btn" type="button" aria-label="Cerrar">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                </button>
             </div>
             <div class="panel-body">
                 <!-- Language -->
@@ -382,10 +529,10 @@
                 <div class="setting-group">
                     <label data-i18n="camera.resolution">Resolución</label>
                     <div class="toggle-group" id="resolution-group">
-                        <button data-value="480p" class="toggle-btn">480p</button>
-                        <button data-value="720p" class="toggle-btn">720p</button>
-                        <button data-value="1080p" class="toggle-btn active">1080p</button>
-                        <button data-value="4k" class="toggle-btn">4K</button>
+                        <button data-value="480p" class="toggle-btn" type="button">480p</button>
+                        <button data-value="720p" class="toggle-btn" type="button">720p</button>
+                        <button data-value="1080p" class="toggle-btn active" type="button">1080p</button>
+                        <button data-value="4k" class="toggle-btn" type="button">4K</button>
                     </div>
                 </div>
 
@@ -393,9 +540,9 @@
                 <div class="setting-group">
                     <label data-i18n="stats.fps">FPS</label>
                     <div class="toggle-group" id="fps-group">
-                        <button data-value="15" class="toggle-btn">15</button>
-                        <button data-value="30" class="toggle-btn">30</button>
-                        <button data-value="60" class="toggle-btn active">60</button>
+                        <button data-value="15" class="toggle-btn" type="button">15</button>
+                        <button data-value="30" class="toggle-btn" type="button">30</button>
+                        <button data-value="60" class="toggle-btn active" type="button">60</button>
                     </div>
                 </div>
 
@@ -403,15 +550,15 @@
                 <div class="setting-group">
                     <label data-i18n="image.filter">Filtro</label>
                     <div class="filter-grid" id="filter-group">
-                        <button data-value="none" class="filter-btn active" data-i18n="filters.none">Normal</button>
-                        <button data-value="grayscale" class="filter-btn" data-i18n="filters.bwShort">B&N</button>
-                        <button data-value="sepia" class="filter-btn" data-i18n="filters.sepia">Sepia</button>
-                        <button data-value="vintage" class="filter-btn" data-i18n="filters.vintage">Vintage</button>
-                        <button data-value="contrast" class="filter-btn" data-i18n="filters.contrastShort">Contraste</button>
-                        <button data-value="invert" class="filter-btn" data-i18n="filters.invert">Negativo</button>
-                        <button data-value="warm" class="filter-btn" data-i18n="filters.warm">Cálido</button>
-                        <button data-value="cool" class="filter-btn" data-i18n="filters.cool">Frío</button>
-                        <button data-value="saturate" class="filter-btn" data-i18n="filters.saturate">Saturado</button>
+                        <button data-value="none" class="filter-btn active" type="button" data-i18n="filters.none">Normal</button>
+                        <button data-value="grayscale" class="filter-btn" type="button" data-i18n="filters.bwShort">B&amp;N</button>
+                        <button data-value="sepia" class="filter-btn" type="button" data-i18n="filters.sepia">Sepia</button>
+                        <button data-value="vintage" class="filter-btn" type="button" data-i18n="filters.vintage">Vintage</button>
+                        <button data-value="contrast" class="filter-btn" type="button" data-i18n="filters.contrastShort">Contraste</button>
+                        <button data-value="invert" class="filter-btn" type="button" data-i18n="filters.invert">Negativo</button>
+                        <button data-value="warm" class="filter-btn" type="button" data-i18n="filters.warm">Cálido</button>
+                        <button data-value="cool" class="filter-btn" type="button" data-i18n="filters.cool">Frío</button>
+                        <button data-value="saturate" class="filter-btn" type="button" data-i18n="filters.saturate">Saturado</button>
                     </div>
                 </div>
 
@@ -419,97 +566,97 @@
                 <div class="setting-group">
                     <label data-i18n="settings.beautyDevice">Belleza (procesada en el iPhone)</label>
                     <div class="toggle-group" id="beauty-toggle-group">
-                        <button id="beauty-toggle" class="toggle-btn" data-i18n="settings.beautyOff">Desactivado</button>
+                        <button id="beauty-toggle" class="toggle-btn" type="button" data-i18n="settings.beautyOff">Desactivado</button>
                     </div>
                 </div>
 
                 <!-- Zoom -->
                 <div class="setting-group" id="zoom-group" style="display:none;">
-                    <label><span data-i18n="settings.zoom">Zoom</span>: <span id="zoom-value">1.0x</span></label>
+                    <label><span data-i18n="settings.zoom">Zoom</span><span id="zoom-value">1.0x</span></label>
                     <input type="range" id="zoom-slider" min="1" max="10" step="0.1" value="1">
                 </div>
 
                 <!-- Exposure -->
                 <div class="setting-group" id="exposure-group" style="display:none;">
-                    <label><span data-i18n="settings.exposure">Exposición</span>: <span id="exposure-value">0</span></label>
+                    <label><span data-i18n="settings.exposure">Exposición</span><span id="exposure-value">0</span></label>
                     <input type="range" id="exposure-slider" min="-3" max="3" step="0.1" value="0">
                 </div>
 
                 <!-- Brightness -->
                 <div class="setting-group">
-                    <label><span data-i18n="settings.brightness">Brillo</span>: <span id="brightness-value">100%</span></label>
+                    <label><span data-i18n="settings.brightness">Brillo</span><span id="brightness-value">100%</span></label>
                     <input type="range" id="brightness-slider" min="50" max="200" step="1" value="100">
                 </div>
 
                 <!-- Contrast -->
                 <div class="setting-group">
-                    <label><span data-i18n="settings.contrast">Contraste</span>: <span id="contrast-value">100%</span></label>
+                    <label><span data-i18n="settings.contrast">Contraste</span><span id="contrast-value">100%</span></label>
                     <input type="range" id="contrast-slider" min="50" max="200" step="1" value="100">
                 </div>
 
                 <!-- Saturation -->
                 <div class="setting-group">
-                    <label><span data-i18n="settings.saturation">Saturación</span>: <span id="saturation-value">100%</span></label>
+                    <label><span data-i18n="settings.saturation">Saturación</span><span id="saturation-value">100%</span></label>
                     <input type="range" id="saturation-slider" min="0" max="300" step="1" value="100">
                 </div>
 
                 <div class="setting-group" style="display:none;">
                     <label data-i18n="settings.orientation">Orientación</label>
                     <div class="toggle-group" id="orientation-group">
-                        <button data-value="auto" class="toggle-btn active" data-i18n="camera.auto">Auto</button>
-                        <button data-value="portrait" class="toggle-btn" data-i18n="camera.portrait">Vertical</button>
-                        <button data-value="landscape" class="toggle-btn" data-i18n="camera.landscape">Horizontal</button>
+                        <button data-value="auto" class="toggle-btn active" type="button" data-i18n="camera.auto">Auto</button>
+                        <button data-value="portrait" class="toggle-btn" type="button" data-i18n="camera.portrait">Vertical</button>
+                        <button data-value="landscape" class="toggle-btn" type="button" data-i18n="camera.landscape">Horizontal</button>
                     </div>
                 </div>
 
                 <!-- Mic Gain -->
                 <div class="setting-group">
-                    <label><span data-i18n="settings.micGain">Ganancia Mic</span>: <span id="gain-value">100%</span></label>
+                    <label><span data-i18n="settings.micGain">Ganancia Mic</span><span id="gain-value">100%</span></label>
                     <input type="range" id="gain-slider" min="0" max="300" step="1" value="100">
                 </div>
 
                 <!-- Back to main menu -->
-                <div class="setting-group">
-                    <button id="btn-menu-from-settings" class="btn-secondary" data-i18n="menu.main">Menú principal</button>
-                </div>
-
-                <!-- Disconnect -->
-                <div class="setting-group">
-                    <button id="btn-disconnect" class="btn-danger" data-i18n="settings.disconnect">Desconectar</button>
+                <div class="setting-group setting-group-actions">
+                    <button id="btn-menu-from-settings" class="btn-secondary" type="button" data-i18n="menu.main">Menú principal</button>
+                    <button id="btn-disconnect" class="btn-danger" type="button" data-i18n="settings.disconnect">Desconectar</button>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Menú de conexión: se abre al tocar "Conectado" en la barra superior -->
+    <!-- Native iOS Action Sheet: conexión activa -->
     <div id="conn-menu" class="conn-modal hidden" role="dialog" aria-modal="true" aria-labelledby="conn-menu-title">
-        <div class="conn-modal-card">
-            <div class="conn-modal-status">
-                <span class="indicator connected" aria-hidden="true"></span>
-                <span id="conn-menu-state" data-i18n="conn.connected">Conectado</span>
-            </div>
-            <h2 id="conn-menu-title" class="conn-modal-title" data-i18n="conn.menuTitle">Conexión activa</h2>
-            <p id="conn-menu-host" class="conn-modal-host">---</p>
-            <div class="conn-modal-actions">
-                <button id="conn-menu-exit" class="conn-modal-btn" type="button">
-                    <span class="conn-modal-btn-title" data-i18n="conn.exit">Salir</span>
-                    <span class="conn-modal-btn-sub" data-i18n="conn.exitDesc">Volver al menú</span>
-                </button>
-                <button id="conn-menu-disconnect" class="conn-modal-btn danger" type="button">
-                    <span class="conn-modal-btn-title" data-i18n="settings.disconnect">Desconectar</span>
-                    <span class="conn-modal-btn-sub" data-i18n="conn.disconnectDesc">Cortar la conexión con el PC</span>
-                </button>
+        <div class="conn-sheet-stack">
+            <div class="conn-modal-card">
+                <div class="conn-modal-head">
+                    <div class="conn-modal-status">
+                        <span class="indicator connected" aria-hidden="true"></span>
+                        <span id="conn-menu-state" data-i18n="conn.connected">Conectado</span>
+                    </div>
+                    <h2 id="conn-menu-title" class="conn-modal-title" data-i18n="conn.menuTitle">Conexión activa</h2>
+                    <p id="conn-menu-host" class="conn-modal-host">---</p>
+                </div>
+                <div class="conn-modal-actions">
+                    <button id="conn-menu-exit" class="conn-modal-btn" type="button">
+                        <span class="conn-modal-btn-title" data-i18n="conn.exit">Salir</span>
+                        <span class="conn-modal-btn-sub" data-i18n="conn.exitDesc">Volver al menú</span>
+                    </button>
+                    <button id="conn-menu-disconnect" class="conn-modal-btn danger" type="button">
+                        <span class="conn-modal-btn-title" data-i18n="settings.disconnect">Desconectar</span>
+                        <span class="conn-modal-btn-sub" data-i18n="conn.disconnectDesc">Cortar la conexión con el PC</span>
+                    </button>
+                </div>
             </div>
             <button id="conn-menu-cancel" class="conn-modal-cancel" type="button" data-i18n="conn.cancel">Cancelar</button>
         </div>
     </div>
 
-    <!-- Black screen mode overlay (Camo-style screen off) -->
+    <!-- Black screen mode overlay -->
     <div id="blackout-overlay" style="display:none;">
         <span id="blackout-tap" data-i18n="blackout.tap">Toque para reactivar</span>
     </div>
 
-    <!-- Local photo & video capture with Lensvia filters (native app) -->
+    <!-- Local photo & video capture with Lensvia filters (iPhone Camera.app style) -->
     <div id="capture-screen" class="screen">
         <div id="capture-video-container">
             <video id="capture-video" autoplay playsinline muted></video>
@@ -518,7 +665,9 @@
 
             <div id="capture-topbar">
                 <button id="capture-back" class="capture-back-btn" type="button" data-i18n-aria="menu.back" aria-label="Menú">
-                    <span class="capture-back-chevron">‹</span>
+                    <svg class="ios-back-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m15 5-7 7 7 7"/>
+                    </svg>
                     <span data-i18n="menu.back">Menú</span>
                 </button>
                 <div class="capture-top-right">
@@ -533,30 +682,50 @@
             <div id="capture-toast" class="capture-toast"></div>
 
             <div id="capture-controls">
-                <div class="capture-glass">
-                    <div class="capture-bottom">
-                        <button id="capture-gallery" class="capture-thumb hidden" type="button" data-i18n-aria="capture.previewTitle" aria-label="Vista previa"></button>
-                        <button id="capture-beauty" class="capture-round-btn" type="button" aria-pressed="false" data-i18n-aria="capture.beautyToggle" aria-label="Belleza">
-                            <span class="capture-beauty-icon" aria-hidden="true">✨</span>
-                        </button>
+                <!-- Floating quick tools above shutter (Photographic Styles feel) -->
+                <div class="capture-tools-pill">
+                    <button id="capture-beauty" class="capture-round-btn" type="button" aria-pressed="false" data-i18n-aria="capture.beautyToggle" aria-label="Belleza">
+                        <svg class="capture-beauty-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18.1l-1.8-5.5L4.7 10.8 10.2 9z"/>
+                            <path d="m18.5 16.5.6 1.8 1.8.6-1.8.6-.6 1.8-.6-1.8-1.8-.6 1.8-.6z"/>
+                        </svg>
+                    </button>
+                    <span class="capture-tools-divider" aria-hidden="true"></span>
+                    <button id="capture-filter-settings" class="capture-round-btn" type="button" data-i18n-aria="filter.title" aria-label="Configurar filtro">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 7h10M18 7h2M4 17h2M10 17h10"/>
+                            <circle cx="16" cy="7" r="2.2"/>
+                            <circle cx="8" cy="17" r="2.2"/>
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- Native iPhone Camera Deck -->
+                <div class="capture-deck">
+                    <div class="capture-mode-switch" role="tablist">
+                        <button id="capture-mode-photo" class="capture-mode-btn active" type="button" data-i18n="capture.photo">Foto</button>
+                        <button id="capture-mode-video" class="capture-mode-btn" type="button" data-i18n="capture.video">Video</button>
+                    </div>
+
+                    <div class="capture-shutter-row">
+                        <div class="capture-slot capture-slot-left">
+                            <button id="capture-gallery" class="capture-thumb hidden" type="button" data-i18n-aria="capture.previewTitle" aria-label="Vista previa"></button>
+                        </div>
+
                         <button id="capture-shutter" class="capture-shutter" type="button" data-i18n-aria="capture.shutterPhoto" aria-label="Tomar foto">
                             <span class="capture-shutter-inner"></span>
                         </button>
-                        <button id="capture-filter-settings" class="capture-round-btn" type="button" data-i18n-aria="filter.title" aria-label="Configurar filtro">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                <path d="M4 7h10M18 7h2M4 17h2M10 17h10"/>
-                                <circle cx="16" cy="7" r="2.2"/>
-                                <circle cx="8" cy="17" r="2.2"/>
-                            </svg>
-                        </button>
-                    </div>
 
-                    <div class="capture-lower-row">
-                        <div class="capture-mode-switch" role="tablist">
-                            <button id="capture-mode-photo" class="capture-mode-btn active" type="button" data-i18n="capture.photo">Foto</button>
-                            <button id="capture-mode-video" class="capture-mode-btn" type="button" data-i18n="capture.video">Video</button>
+                        <div class="capture-slot capture-slot-right">
+                            <button id="capture-flip" class="capture-icon-btn capture-flip-btn" type="button" data-i18n-aria="capture.flip" data-i18n-title="capture.flip" title="Cambiar cámara">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/>
+                                    <path d="M4 3.8V8h4.2"/>
+                                    <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/>
+                                    <path d="M20 20.2V16h-4.2"/>
+                                </svg>
+                            </button>
                         </div>
-                        <button id="capture-flip" class="capture-icon-btn capture-flip-btn" type="button" data-i18n-aria="capture.flip" data-i18n-title="capture.flip" title="Cambiar cámara">🔄</button>
                     </div>
                 </div>
             </div>
@@ -567,7 +736,9 @@
     <div id="capture-preview" class="capture-preview hidden">
         <div class="capture-preview-header">
             <span data-i18n="capture.previewTitle">Vista previa</span>
-            <button id="capture-preview-close" class="capture-preview-close" type="button" data-i18n-aria="capture.close" aria-label="Cerrar">✕</button>
+            <button id="capture-preview-close" class="capture-preview-close" type="button" data-i18n-aria="capture.close" aria-label="Cerrar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
         </div>
         <div class="capture-preview-media">
             <img id="capture-preview-img" class="hidden" alt="">
@@ -580,10 +751,12 @@
         </div>
     </div>
 
-    <!-- Galería interna de fotos y videos -->
+    <!-- Galería interna de fotos y videos (Apple Photos style) -->
     <div id="gallery-overlay" class="gallery-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="gallery-title">
         <header class="gallery-header">
-            <button id="gallery-close" class="gallery-icon-btn" type="button" data-i18n-aria="capture.close" aria-label="Cerrar">✕</button>
+            <button id="gallery-close" class="gallery-icon-btn" type="button" data-i18n-aria="capture.close" aria-label="Cerrar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
             <h2 id="gallery-title" data-i18n="gallery.title">Fotos y videos</h2>
             <span id="gallery-storage" class="gallery-storage"></span>
         </header>
@@ -596,7 +769,13 @@
         <div id="gallery-panel-app" class="gallery-panel">
             <div id="gallery-grid" class="gallery-grid"></div>
             <div id="gallery-empty" class="gallery-empty">
-                <span class="gallery-empty-icon" aria-hidden="true">🖼️</span>
+                <span class="gallery-empty-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="4.5" width="18" height="15" rx="3"/>
+                        <circle cx="8.8" cy="9.8" r="1.7"/>
+                        <path d="m4 17.5 4.8-4.8a2 2 0 0 1 2.8 0l2.4 2.4 1.9-1.9a2 2 0 0 1 2.8 0L20 14.5"/>
+                    </svg>
+                </span>
                 <p data-i18n="gallery.empty">Aún no hay fotos ni videos. Haz una captura y aparecerá aquí.</p>
             </div>
         </div>
@@ -606,7 +785,12 @@
             <button id="gallery-phone-pick" class="gallery-phone-btn" type="button" data-i18n="gallery.choose">Elegir del teléfono</button>
             <div id="gallery-phone-grid" class="gallery-grid"></div>
             <div id="gallery-phone-empty" class="gallery-empty show">
-                <span class="gallery-empty-icon" aria-hidden="true">📱</span>
+                <span class="gallery-empty-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="6.5" y="2.5" width="11" height="19" rx="2.6"/>
+                        <path d="M10.5 5.5h3M11 18.5h2"/>
+                    </svg>
+                </span>
                 <p data-i18n="gallery.phoneEmpty">Toca “Elegir del teléfono” para abrir tu carrete.</p>
             </div>
             <input id="gallery-phone-input" type="file" accept="image/*,video/*" multiple hidden>
@@ -616,7 +800,9 @@
     <!-- Visor de la galería -->
     <div id="gallery-viewer" class="gallery-viewer hidden" role="dialog" aria-modal="true">
         <header class="gallery-header">
-            <button id="gallery-viewer-close" class="gallery-icon-btn" type="button" data-i18n-aria="capture.close" aria-label="Cerrar">✕</button>
+            <button id="gallery-viewer-close" class="gallery-icon-btn" type="button" data-i18n-aria="capture.close" aria-label="Cerrar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
             <h2 id="gallery-viewer-title">—</h2>
             <span class="gallery-storage"></span>
         </header>
@@ -632,7 +818,7 @@
         </div>
     </div>
 
-    <!-- QR scanner (sync with desktop app) -->
+    <!-- QR scanner (iOS Code Scanner style) -->
     <div id="qr-overlay" class="qr-overlay hidden" role="dialog" aria-modal="true" aria-label="Escanear QR">
         <video id="qr-video" class="qr-video" playsinline muted autoplay></video>
         <div class="qr-shade" aria-hidden="true"></div>
@@ -641,7 +827,9 @@
                 <span class="qr-eyebrow" data-i18n="native.qrSync">Sincronizar</span>
                 <h2 data-i18n="native.qrTitle">Escanear código QR</h2>
             </div>
-            <button id="qr-close" class="qr-close" type="button" data-i18n-aria="native.qrClose" aria-label="Cerrar">✕</button>
+            <button id="qr-close" class="qr-close" type="button" data-i18n-aria="native.qrClose" aria-label="Cerrar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
         </header>
         <div class="qr-frame" aria-hidden="true">
             <span class="qr-corner qr-corner-tl"></span>
@@ -654,7 +842,7 @@
         <canvas id="qr-canvas" class="hidden"></canvas>
     </div>
 
-    <!-- Filter settings sheet (beauty tuning, iOS camera style) -->
+    <!-- Filter settings sheet (iOS bottom sheet) -->
     <div id="filter-sheet" class="filter-sheet hidden" role="dialog" aria-modal="true" aria-label="Configurar filtro">
         <button class="filter-sheet-scrim" type="button" data-i18n-aria="filter.close" aria-label="Cerrar" tabindex="-1"></button>
         <div class="filter-sheet-panel">
@@ -664,31 +852,35 @@
                     <span class="filter-sheet-eyebrow" data-i18n="filter.eyebrow">Belleza en vivo</span>
                     <h2 data-i18n="filter.title">Configurar filtro</h2>
                 </div>
-                <button id="filter-sheet-close" class="filter-sheet-close" type="button" data-i18n-aria="filter.close" aria-label="Cerrar">✕</button>
+                <button id="filter-sheet-close" class="filter-sheet-close" type="button" data-i18n-aria="filter.close" aria-label="Cerrar">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                </button>
             </header>
 
-            <div class="filter-slider">
-                <div class="filter-slider-label">
-                    <span data-i18n="filter.smooth">Suavizado</span>
-                    <output id="fs-smooth-val">85</output>
+            <div class="filter-slider-group">
+                <div class="filter-slider">
+                    <div class="filter-slider-label">
+                        <span data-i18n="filter.smooth">Suavizado</span>
+                        <output id="fs-smooth-val">85</output>
+                    </div>
+                    <input id="fs-smooth" type="range" min="0" max="100" step="1" value="85" aria-label="Suavizado">
                 </div>
-                <input id="fs-smooth" type="range" min="0" max="100" step="1" value="85" aria-label="Suavizado">
-            </div>
 
-            <div class="filter-slider">
-                <div class="filter-slider-label">
-                    <span data-i18n="filter.glow">Blanqueación</span>
-                    <output id="fs-glow-val">62</output>
+                <div class="filter-slider">
+                    <div class="filter-slider-label">
+                        <span data-i18n="filter.glow">Blanqueación</span>
+                        <output id="fs-glow-val">62</output>
+                    </div>
+                    <input id="fs-glow" type="range" min="0" max="100" step="1" value="62" aria-label="Blanqueación">
                 </div>
-                <input id="fs-glow" type="range" min="0" max="100" step="1" value="62" aria-label="Blanqueación">
-            </div>
 
-            <div class="filter-slider">
-                <div class="filter-slider-label">
-                    <span data-i18n="filter.sharp">Nitidez</span>
-                    <output id="fs-sharp-val">45</output>
+                <div class="filter-slider">
+                    <div class="filter-slider-label">
+                        <span data-i18n="filter.sharp">Nitidez</span>
+                        <output id="fs-sharp-val">45</output>
+                    </div>
+                    <input id="fs-sharp" type="range" min="0" max="100" step="1" value="45" aria-label="Nitidez">
                 </div>
-                <input id="fs-sharp" type="range" min="0" max="100" step="1" value="45" aria-label="Nitidez">
             </div>
 
             <p class="filter-sheet-hint" data-i18n="filter.hint">Se aplica a la cámara en vivo, fotos y videos.</p>
@@ -696,10 +888,12 @@
         </div>
     </div>
 
-    <!-- Photo & video editor -->
+    <!-- Photo & video editor (Apple Photos Edit style) -->
     <div id="editor-overlay" class="editor-overlay hidden" role="dialog" aria-modal="true">
         <header class="editor-header">
-            <button id="editor-close" class="editor-icon-btn" type="button" data-i18n-aria="editor.close" aria-label="Cerrar">✕</button>
+            <button id="editor-close" class="editor-icon-btn" type="button" data-i18n-aria="editor.close" aria-label="Cerrar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            </button>
             <span id="editor-title" class="editor-title" data-i18n="menu.editPhoto">Editar foto</span>
             <button id="editor-save" class="editor-save" type="button" data-i18n="editor.save">Guardar</button>
         </header>
@@ -707,6 +901,13 @@
         <div class="editor-stage">
             <canvas id="editor-canvas" class="editor-canvas"></canvas>
             <div id="editor-empty" class="editor-empty">
+                <span class="editor-empty-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="4.5" width="18" height="15" rx="3"/>
+                        <circle cx="8.8" cy="9.8" r="1.7"/>
+                        <path d="m4 17.5 4.8-4.8a2 2 0 0 1 2.8 0l2.4 2.4 1.9-1.9a2 2 0 0 1 2.8 0L20 14.5"/>
+                    </svg>
+                </span>
                 <p data-i18n="editor.empty">Elige una foto o un video para editarlo.</p>
                 <button id="editor-pick" class="editor-pick" type="button" data-i18n="editor.pick">Elegir archivo</button>
             </div>
@@ -737,11 +938,15 @@
         <div id="editor-toast" class="editor-toast"></div>
     </div>
 
-    <!-- Primer arranque: cámara y micrófono. Sin el micrófono los videos se
-         guardan sin sonido, así que se piden ambos con un toque explícito. -->
+    <!-- Primer arranque: cámara y micrófono (native iOS permission sheet) -->
     <div id="perm-gate" class="perm-gate hidden" role="dialog" aria-modal="true" aria-labelledby="perm-title">
         <div class="perm-card">
-            <span class="perm-icon" aria-hidden="true">🎥</span>
+            <span class="perm-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="6" width="12.5" height="12" rx="3"/>
+                    <path d="m15.5 10.2 4.6-2.6a.7.7 0 0 1 1 .6v7.6a.7.7 0 0 1-1 .6l-4.6-2.6z"/>
+                </svg>
+            </span>
             <h2 id="perm-title" data-i18n="perm.title">Permite la cámara y el micrófono</h2>
             <p id="perm-text" data-i18n="perm.text">Lensvia usa la cámara para grabar y el micrófono para que tus videos tengan sonido. Solo se pide una vez.</p>
             <p id="perm-status" class="perm-status" role="status"></p>
@@ -760,5 +965,112 @@
     <script src="vendor/jsqr.js"></script>
     <script src="vendor/mp4-muxer.js"></script>
     <script src="app.js"></script>
+    <script>
+        (function () {
+            function syncRangeFill(el) {
+                var min = parseFloat(el.min || '0');
+                var max = parseFloat(el.max || '100');
+                var val = parseFloat(el.value || '0');
+                var pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+                el.style.setProperty('--range-pct', Math.max(0, Math.min(100, pct)) + '%');
+            }
+            var ranges = document.querySelectorAll('input[type="range"]');
+            ranges.forEach(function (el) {
+                syncRangeFill(el);
+                el.addEventListener('input', function () { syncRangeFill(el); });
+                el.addEventListener('change', function () { syncRangeFill(el); });
+            });
+            document.addEventListener('click', function () {
+                requestAnimationFrame(function () { ranges.forEach(syncRangeFill); });
+            });
+            window.lensviaSyncRanges = function () { ranges.forEach(syncRangeFill); };
+
+            // ── Liquid Glass mode toggle (ON by default) ──
+            var GLASS_KEY = 'lensvia-glass';
+            var root = document.documentElement;
+            var glassBtn = document.getElementById('settings-glass');
+
+            function getGlassMode() {
+                return root.getAttribute('data-glass') === 'classic' ? 'classic' : 'liquid';
+            }
+            function applyGlassMode(mode, persist) {
+                var next = mode === 'classic' ? 'classic' : 'liquid';
+                root.setAttribute('data-glass', next);
+                if (glassBtn) glassBtn.setAttribute('aria-checked', next === 'liquid' ? 'true' : 'false');
+                if (persist) {
+                    try { localStorage.setItem(GLASS_KEY, next); } catch (e) {}
+                }
+            }
+            applyGlassMode(getGlassMode(), false);
+            if (glassBtn) {
+                glassBtn.addEventListener('click', function () {
+                    applyGlassMode(getGlassMode() === 'liquid' ? 'classic' : 'liquid', true);
+                });
+            }
+
+            // ── Optical touch specular sheen (--gx, --gy) ──
+            var GLASS_TARGET = '.menu-card, .feature-card, .status-pill, .connect-qr-btn, .btn-primary, .btn-secondary, .btn-danger, .ctrl-btn, .capture-round-btn, .screen-back-btn, .capture-back-btn, .filter-sheet-done, .perm-allow, .capture-action-primary, .capture-action-secondary, .gallery-phone-btn';
+            var activeGlass = null;
+            function updateGlassPoint(el, clientX, clientY) {
+                var r = el.getBoundingClientRect();
+                if (!r.width || !r.height) return;
+                el.style.setProperty('--gx', (((clientX - r.left) / r.width) * 100).toFixed(1) + '%');
+                el.style.setProperty('--gy', (((clientY - r.top) / r.height) * 100).toFixed(1) + '%');
+            }
+            function releaseGlass() {
+                if (!activeGlass) return;
+                var el = activeGlass;
+                activeGlass = null;
+                setTimeout(function () { el.classList.remove('glass-lit'); }, 180);
+            }
+            document.addEventListener('pointerdown', function (e) {
+                if (getGlassMode() !== 'liquid') return;
+                var el = e.target && e.target.closest ? e.target.closest(GLASS_TARGET) : null;
+                if (!el) return;
+                if (activeGlass && activeGlass !== el) activeGlass.classList.remove('glass-lit');
+                activeGlass = el;
+                updateGlassPoint(el, e.clientX, e.clientY);
+                el.classList.add('glass-lit');
+            }, { passive: true });
+            document.addEventListener('pointermove', function (e) {
+                if (!activeGlass || getGlassMode() !== 'liquid') return;
+                updateGlassPoint(activeGlass, e.clientX, e.clientY);
+            }, { passive: true });
+            document.addEventListener('pointerup', releaseGlass, { passive: true });
+            document.addEventListener('pointercancel', releaseGlass, { passive: true });
+
+            // ── Sliding fluid pill inside #home-nav ──
+            var nav = document.getElementById('home-nav');
+            var indicator = nav ? nav.querySelector('.nav-liquid-indicator') : null;
+            var navHome = document.getElementById('nav-home');
+            var navSettings = document.getElementById('nav-settings');
+            function moveNavIndicator(animate) {
+                if (!nav || !indicator) return;
+                var active = nav.querySelector('.nav-item.active');
+                if (!active) return;
+                var nr = nav.getBoundingClientRect();
+                var ar = active.getBoundingClientRect();
+                if (!ar.width) return;
+                var x = ar.left - nr.left;
+                var w = ar.width;
+                if (animate && getGlassMode() === 'liquid') {
+                    indicator.classList.remove('sliding');
+                    void indicator.offsetWidth;
+                    indicator.classList.add('sliding');
+                }
+                indicator.style.transform = 'translate3d(' + x.toFixed(1) + 'px, 0, 0)';
+                indicator.style.width = w.toFixed(1) + 'px';
+            }
+            window.lensviaMoveNav = moveNavIndicator;
+            if (window.MutationObserver && navHome && navSettings) {
+                var mo = new MutationObserver(function () { moveNavIndicator(true); });
+                mo.observe(navHome, { attributes: true, attributeFilter: ['class'] });
+                mo.observe(navSettings, { attributes: true, attributeFilter: ['class'] });
+            }
+            window.addEventListener('resize', function () { moveNavIndicator(false); });
+            requestAnimationFrame(function () { moveNavIndicator(false); });
+            setTimeout(function () { moveNavIndicator(false); }, 120);
+        })();
+    </script>
 </body>
 </html>
