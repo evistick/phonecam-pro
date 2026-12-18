@@ -30,6 +30,7 @@ facingMode: 'environment', // 'user' or 'environment'
         flashOn: false,
         micOn: true,
         rawVideoTrack: null,
+        rawAudioTrack: null,
         currentResolution: '1080p',
         currentFPS: 60,
         currentFilter: 'none',
@@ -55,7 +56,16 @@ facingMode: 'environment', // 'user' or 'environment'
         beautyEngine: null,
         beautyStarting: false,
         beautyStartToken: 0,
+        livePipeActive: false,
+        livePipeBusy: false,
+        livePipeQueued: false,
+        livePipeRestart: false,
+        livePipeChain: Promise.resolve(),
+        liveGradeBurned: false,
+        liveFilterSentKey: '',
         cameraToken: 0,
+        cameraOpening: false,
+        liveQualityPending: false,
         captureBeautyEngine: null,
 
         // Main menu / screens: 'menu' | 'scan' | 'capture'
@@ -438,18 +448,21 @@ facingMode: 'environment', // 'user' or 'environment'
             state.brightness = parseInt(e.target.value);
             $('#brightness-value').textContent = state.brightness + '%';
             applyVideoFilters();
+            if (state.mode === 'scan') syncLivePipeline();
         });
 
         $('#contrast-slider').addEventListener('input', (e) => {
             state.contrast = parseInt(e.target.value);
             $('#contrast-value').textContent = state.contrast + '%';
             applyVideoFilters();
+            if (state.mode === 'scan') syncLivePipeline();
         });
 
         $('#saturation-slider').addEventListener('input', (e) => {
             state.saturation = parseInt(e.target.value);
             $('#saturation-value').textContent = state.saturation + '%';
             applyVideoFilters();
+            if (state.mode === 'scan') syncLivePipeline();
         });
 
         $('#gain-slider').addEventListener('input', (e) => {
@@ -898,24 +911,7 @@ facingMode: 'environment', // 'user' or 'environment'
             delete state.rtcs[id];
         }
         state.knownPeers.clear();
-        if (state.beautyOn || state.beautyEngine) {
-            try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
-        }
-        state.beautyOn = false;
-        if (state.audioContext) {
-            try { state.audioContext.close(); } catch (e) { /* noop */ }
-            state.audioContext = null;
-            state.gainNode = null;
-        }
-        if (state.rawVideoTrack) {
-            try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ }
-            state.rawVideoTrack = null;
-        }
-        if (state.stream) {
-            try { state.stream.getTracks().forEach((tr) => tr.stop()); } catch (e) { /* noop */ }
-            state.stream = null;
-        }
-        if (localVideo) localVideo.srcObject = null;
+        disposeLiveCameraTracks();
 
         const input = $('#server-input');
         if (input) input.value = port && port !== String(NATIVE_HTTP_PORT) ? `${host}:${port}` : host;
@@ -1019,55 +1015,23 @@ facingMode: 'environment', // 'user' or 'environment'
             state.socket = null;
         }
 
-        if (state.beautyOn || state.beautyEngine) {
-            try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
-        }
-        state.beautyOn = false;
-        if (state.rawVideoTrack) {
-            try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ }
-            state.rawVideoTrack = null;
-        }
-        if (state.stream) {
-            state.stream.getTracks().forEach((track) => { try { track.stop(); } catch (e) { /* noop */ } });
-            state.stream = null;
-        }
-        if (state.audioContext) {
-            try { state.audioContext.close(); } catch (e) { /* noop */ }
-            state.audioContext = null;
-            state.gainNode = null;
-        }
-        localVideo.srcObject = null;
+        disposeLiveCameraTracks();
         state.reconnecting = false;
         state.settingsVisible = false;
         settingsPanel.classList.add('hidden');
         $('#settings-scrim').classList.add('hidden');
     }
 
-    // ─── Cámara ─────────────────────────────────────────────
-
-    // Vuelve a la pantalla de conexión y detiene cualquier cámara que haya
-    // quedado activa tras una conexión fallida.
+    // Vuelve a la pantalla de conexion y detiene cualquier camara/belleza que
+    // haya quedado activa tras una conexion fallida.
     function returnToConnect() {
         state.cameraToken++;
         state.beautyStartToken++;
         state.beautyStarting = false;
-        if (state.beautyOn || state.beautyEngine) {
-            try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
-        }
-        state.beautyOn = false;
-        if (state.rawVideoTrack) {
-            try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ }
-            state.rawVideoTrack = null;
-        }
-        if (state.stream) {
-            try { state.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* noop */ }
-            state.stream = null;
-        }
-        if (localVideo) localVideo.srcObject = null;
+        disposeLiveCameraTracks();
         showScreen('connect');
     }
 
-    // ─── Device identity (para "buscar dispositivos en la red") ─
     function deviceMeta() {
         const ua = navigator.userAgent;
         let model = 'iPhone';
@@ -1419,104 +1383,238 @@ facingMode: 'environment', // 'user' or 'environment'
     // El audio va en variantes: primero sin procesado (WebRTC limpio), luego
     // genérico y al final sin micrófono. Si el micro está denegado o iOS no
     // admite echoCancellation, la cámara en vivo igual arranca para transmitir.
-    async function openCameraStream(prefs) {
-        const audioVariants = [
-            { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-            true,
-            false
-        ];
-        const attempts = [
-            prefs,
-            { facingMode: state.facingMode, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
-            { facingMode: state.facingMode, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
-            { facingMode: state.facingMode },
-            true
-        ];
-        let lastErr = null;
-        outer:
-        for (const video of attempts) {
-            for (const audio of audioVariants) {
-                try {
-                    const constraints = audio ? { video, audio } : { video };
-                    return await navigator.mediaDevices.getUserMedia(constraints);
-                } catch (e) {
-                    lastErr = e;
-                    const name = e && e.name;
-                    const constraint = String((e && e.constraint) || '');
-                    // Falló solo el audio (permiso o restricción no admitida):
-                    // probar el siguiente audio con el mismo video.
-                    if (audio) {
-                        const audioConstraint = /echo|cancel|noise|gain|audio/i.test(constraint);
-                        const videoConstraint = /width|height|frame|facing|aspect|video/i.test(constraint);
-                        if (name === 'NotAllowedError' || name === 'SecurityError' ||
-                            name === 'NotFoundError' || name === 'TypeError' ||
-                            audioConstraint || (name === 'OverconstrainedError' && !videoConstraint)) {
-                            continue;
-                        }
+    // --- Live camera negotiation (same approach as capture mode) ---
+    const LIVE_AUDIO_CONSTRAINTS = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false
+    };
+
+    function orientedLiveProfile(width, height, frameRate) {
+        const orient = desiredOrientation();
+        return orient === 'portrait'
+            ? { width: height, height: width, frameRate }
+            : { width, height, frameRate };
+    }
+
+    function liveOutputDims() {
+        const res = LENSVIA.RESOLUTIONS[state.currentResolution] || LENSVIA.RESOLUTIONS['1080p'];
+        const orient = desiredOrientation();
+        return orient === 'portrait'
+            ? { width: res.height, height: res.width }
+            : { width: res.width, height: res.height };
+    }
+
+    function liveTargetProfile() {
+        const d = liveOutputDims();
+        return {
+            width: d.width,
+            height: d.height,
+            frameRate: Math.max(1, Math.round(Number(state.currentFPS) || 30))
+        };
+    }
+
+    function liveVideoProfiles() {
+        const res = LENSVIA.RESOLUTIONS[state.currentResolution] || LENSVIA.RESOLUTIONS['1080p'];
+        const orient = desiredOrientation();
+        const fps = Math.max(1, Math.round(Number(state.currentFPS) || 30));
+        const list = [];
+        const addSize = (w, h, f) => {
+            const p = orient === 'portrait'
+                ? { width: h, height: w, frameRate: f }
+                : { width: w, height: h, frameRate: f };
+            if (!list.some(x => x.width === p.width && x.height === p.height && x.frameRate === p.frameRate)) {
+                list.push(p);
+            }
+        };
+        const baseW = res.width;
+        const baseH = res.height;
+        const short = Math.min(baseW, baseH);
+
+        // El perfil pedido va primero.
+        addSize(baseW, baseH, fps);
+
+        if (fps >= 50) {
+            // Igual que en captura: si 1080p solo expone 30 fps, se pide
+            // 4K/1440p a 60 y el canvas de salida reduce al tamano pedido.
+            const prio = short >= 1080
+                ? [[1920, 1080], [3840, 2160], [2560, 1440], [1280, 720]]
+                : (short >= 720
+                    ? [[1280, 720], [1920, 1080], [3840, 2160], [2560, 1440]]
+                    : [[1280, 720], [1920, 1080], [3840, 2160], [2560, 1440]]);
+            for (const s of prio) addSize(s[0], s[1], 60);
+            addSize(baseW, baseH, 30);
+            addSize(1920, 1080, 30);
+            addSize(1280, 720, 30);
+        } else if (fps >= 24) {
+            addSize(1920, 1080, fps);
+            addSize(1280, 720, fps);
+            addSize(baseW, baseH, 60);
+        } else {
+            addSize(baseW, baseH, 15);
+            addSize(1280, 720, 15);
+            addSize(1920, 1080, 15);
+            addSize(baseW, baseH, 30);
+            addSize(1920, 1080, 30);
+            addSize(1280, 720, 30);
+        }
+        return list;
+    }
+
+    function liveSettingsMatchProfile(settings, profile) {
+        const w = Number(settings.width) || 0;
+        const h = Number(settings.height) || 0;
+        const fps = Number(settings.frameRate) || 0;
+        if (!w || !h || !fps) return false;
+        const sizeOk = (w === profile.width && h === profile.height)
+            || (w === profile.height && h === profile.width);
+        if (!sizeOk) return false;
+        if (profile.frameRate >= 50) return fps >= 55;
+        if (profile.frameRate >= 24) return fps >= profile.frameRate - 4 && fps <= profile.frameRate + 6;
+        return fps >= Math.max(8, profile.frameRate - 3) && fps <= profile.frameRate + 6;
+    }
+
+    function liveStreamScore(settings, wantFPS) {
+        const w = Number(settings.width) || 0;
+        const h = Number(settings.height) || 0;
+        const fps = Number(settings.frameRate) || 0;
+        const short = Math.min(w, h);
+        if (!short) return -1;
+        const resRank = short >= 2000 ? 4 : short >= 1000 ? 3 : short >= 700 ? 2 : 1;
+        if (wantFPS >= 50) {
+            const fpsTier = fps >= 55 ? 3 : (fps >= 24 ? 2 : 1);
+            return fpsTier * 1000000 + resRank * 10000 + Math.min(fps, 60) * 10 + Math.min(short, 3840);
+        }
+        if (wantFPS >= 24) {
+            const fpsTier = (fps >= 24 && fps <= 40) ? 3 : (fps >= 55 ? 2 : 1);
+            return fpsTier * 1000000 + resRank * 10000 + Math.min(fps, 60) * 10 + Math.min(short, 3840);
+        }
+        const fpsTier = (fps >= 12 && fps <= 22) ? 3 : (fps >= 24 ? 2 : 1);
+        return fpsTier * 1000000 + resRank * 10000 + Math.min(fps, 60) * 10 + Math.min(short, 3840);
+    }
+
+    async function openLiveCameraVariant(videoConstraints) {
+        const audioVariants = [LIVE_AUDIO_CONSTRAINTS, true, false];
+        let lastError = null;
+        for (const audio of audioVariants) {
+            try {
+                const constraints = audio
+                    ? { video: videoConstraints, audio }
+                    : { video: videoConstraints };
+                return await navigator.mediaDevices.getUserMedia(constraints);
+            } catch (e) {
+                lastError = e;
+                const name = e && e.name;
+                const constraint = String((e && e.constraint) || '');
+                // Si fallo solo el audio (permiso o restriccion no admitida),
+                // se prueba el siguiente audio con el mismo perfil de video.
+                if (audio) {
+                    const audioConstraint = /echo|cancel|noise|gain|audio/i.test(constraint);
+                    const videoConstraint = /width|height|frame|facing|aspect|video/i.test(constraint);
+                    if (name === 'NotAllowedError' || name === 'SecurityError' ||
+                        name === 'NotFoundError' || name === 'TypeError' ||
+                        audioConstraint || (name === 'OverconstrainedError' && !videoConstraint)) {
+                        continue;
                     }
-                    // Cámara ocupada (p. ej. recién cerrado el escáner QR) o
-                    // permiso de cámara denegado: otro perfil no ayuda ahora;
-                    // se sale para que openCameraWhenAllowed espere y reintente.
-                    if (name === 'NotReadableError' || name === 'AbortError' ||
-                        name === 'NotReadyError' || name === 'NotAllowedError' ||
-                        name === 'SecurityError') {
-                        break outer;
-                    }
-                    break;
                 }
+                break;
             }
         }
-        throw lastErr;
+        throw lastError || new Error('getUserMedia failed');
     }
 
-    // Sincroniza estado y botones con lo que la cámara REALMENTE entregó.
-    function syncQualityUI() {
-        const track = state.stream?.getVideoTracks()[0];
-        if (!track) return;
-        const s = track.getSettings();
-        if (s.frameRate) state.currentFPS = Math.round(s.frameRate);
-        const h = s.height || 0;
-        let best = '480p', bestD = 1e9;
-        for (const k of Object.keys(LENSVIA.RESOLUTIONS)) {
-            const d = Math.abs(LENSVIA.RESOLUTIONS[k].height - h);
-            if (d < bestD) { bestD = d; best = k; }
+    async function openLiveCameraNegotiated(isStale) {
+        const profiles = liveVideoProfiles();
+        const wantFPS = Math.round(Number(state.currentFPS) || 30);
+        let fallback = null;
+        let fallbackScore = -1;
+        let lastError = null;
+        const dismiss = (stream) => {
+            if (!stream) return;
+            try { stream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* noop */ } }); } catch (e) { /* noop */ }
+        };
+        const stale = () => (isStale && isStale());
+
+        outer:
+        for (const profile of profiles) {
+            if (stale()) return null;
+            const variants = [
+                {
+                    facingMode: state.facingMode,
+                    width: { exact: profile.width },
+                    height: { exact: profile.height },
+                    frameRate: { exact: profile.frameRate }
+                },
+                {
+                    facingMode: state.facingMode,
+                    width: { ideal: profile.width },
+                    height: { ideal: profile.height },
+                    frameRate: { ideal: profile.frameRate, max: profile.frameRate }
+                }
+            ];
+            for (const video of variants) {
+                if (stale()) return null;
+                let candidate = null;
+                try {
+                    candidate = await openLiveCameraVariant(video);
+                } catch (e) {
+                    lastError = e;
+                    const name = e && e.name;
+                    if (name === 'NotAllowedError' || name === 'SecurityError' ||
+                        name === 'NotFoundError' || name === 'NotReadableError' ||
+                        name === 'NotReadyError' || name === 'AbortError') {
+                        break outer;
+                    }
+                    continue;
+                }
+                if (stale()) {
+                    dismiss(candidate);
+                    return null;
+                }
+                const vTrack = candidate.getVideoTracks()[0];
+                const settings = vTrack && vTrack.getSettings ? vTrack.getSettings() : {};
+                if (liveSettingsMatchProfile(settings, profile)) {
+                    return { stream: candidate, profile, settings };
+                }
+                const score = liveStreamScore(settings, wantFPS);
+                if (score > fallbackScore) {
+                    fallback = video;
+                    fallbackScore = score;
+                }
+                dismiss(candidate);
+            }
         }
-        state.currentResolution = best;
-        updateResolutionLabel();
-        document.querySelectorAll('#resolution-group .toggle-btn').forEach(b => {
-            b.classList.toggle('active', b.dataset.value === best);
-        });
-        let bestFps = null, bestFpsD = 6;
-        document.querySelectorAll('#fps-group .toggle-btn').forEach(b => {
-            const d = Math.abs(parseInt(b.dataset.value) - state.currentFPS);
-            if (d < bestFpsD) { bestFpsD = d; bestFps = b.dataset.value; }
-        });
-        document.querySelectorAll('#fps-group .toggle-btn').forEach(b => {
-            b.classList.toggle('active', b.dataset.value === bestFps);
-        });
+        if (fallback) {
+            if (stale()) return null;
+            try {
+                const candidate = await openLiveCameraVariant(fallback);
+                if (stale()) {
+                    dismiss(candidate);
+                    return null;
+                }
+                const vTrack = candidate.getVideoTracks()[0];
+                const settings = vTrack && vTrack.getSettings ? vTrack.getSettings() : {};
+                return { stream: candidate, fallback: true, settings };
+            } catch (e) {
+                lastError = e;
+            }
+        }
+        throw lastError || new Error('No camera available');
     }
 
-    // ─── Camera ─────────────────────────────────────────────
-    // iOS muestra el permiso nativo al abrir la app (AppDelegate). Si el
-    // auto-join llega mientras el usuario aún está respondiendo al diálogo,
-    // getUserMedia puede fallar con NotAllowedError. En vez de rendirse, se
-    // reintenta unos segundos: al aceptar, la cámara arranca sola.
-    async function openCameraWhenAllowed(prefs, token) {
+    async function openLiveCameraWhenAllowed(token) {
         let lastErr = null;
+        const isStale = () => token !== undefined && (token !== state.cameraToken || state.mode !== 'scan');
         for (let i = 0; i < 8; i++) {
-            // Si mientras esperaba se cambió de QR, se salió del modo o se
-            // reemplazó la petición, no se abre una cámara huérfana.
-            if (token !== undefined && (token !== state.cameraToken || state.mode !== 'scan')) return null;
+            if (isStale()) return null;
             try {
-                return await openCameraStream(prefs);
+                return await openLiveCameraNegotiated(isStale);
             } catch (e) {
                 lastErr = e;
-                const esperando = e && (
-                    e.name === 'NotAllowedError' ||
-                    e.name === 'NotReadableError' ||
-                    e.name === 'NotReadyError' ||
-                    e.name === 'AbortError'
-                );
+                if (isStale()) return null;
+                const name = e && e.name;
+                const esperando = name === 'NotAllowedError' || name === 'NotReadableError' ||
+                    name === 'NotReadyError' || name === 'AbortError';
                 if (!esperando) throw e;
                 await new Promise((r) => setTimeout(r, 1500));
             }
@@ -1524,78 +1622,214 @@ facingMode: 'environment', // 'user' or 'environment'
         throw lastErr;
     }
 
-    async function startCamera() {
-        if (state.mode !== 'scan') return;
-        const token = ++state.cameraToken;
-
-        // Activar la pantalla de cámara de inmediato.
-        showScreen('camera');
-
-        try {
-            const res = LENSVIA.RESOLUTIONS[state.currentResolution];
-            const stream = await openCameraWhenAllowed({
-                facingMode: state.facingMode,
-                width: { ideal: res.width },
-                height: { ideal: res.height },
-                frameRate: { ideal: state.currentFPS }
-            }, token);
-            if (!stream) return;
-            if (token !== state.cameraToken || state.mode !== 'scan') {
-                try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* noop */ }
-                return;
+    async function applyLiveProfileConstraints(track, profile) {
+        if (!track || !profile) return false;
+        const cur = track.getSettings ? track.getSettings() : {};
+        if (liveSettingsMatchProfile(cur, profile)) return true;
+        const variants = [
+            {
+                width: { exact: profile.width },
+                height: { exact: profile.height },
+                frameRate: { exact: profile.frameRate }
+            },
+            {
+                width: { ideal: profile.width },
+                height: { ideal: profile.height },
+                frameRate: { ideal: profile.frameRate, max: profile.frameRate }
             }
-            state.stream = stream;
-            localVideo.srcObject = state.stream;
-            // No bloquear el arranque de WebRTC si el play() de WKWebView tarda
-            // en resolver: el stream ya está vivo y se transmite igual.
+        ];
+        for (const constraints of variants) {
             try {
-                const playPromise = localVideo.play();
-                if (playPromise && playPromise.catch) playPromise.catch(() => {});
-            } catch (e) { /* noop */ }
-
-            detectCapabilities();
-
-            const videoTrack = state.stream.getVideoTracks()[0];
-            state.rawVideoTrack = videoTrack;
-
-            // La cámara arranca ya en la orientación que toque (en "Auto",
-            // según cómo esté sostenido el teléfono) y se queda escuchando
-            // los giros mientras dure la conexión.
-            await applyOrientation(state.orientation);
-            if (token !== state.cameraToken || state.mode !== 'scan' || state.stream !== stream) return;
-            syncQualityUI();
-            watchDeviceOrientation();
-
-            setupAudioProcessing();
-            initWebRTC();
-
-            // La belleza nunca bloquea la entrada: si falla al arrancar,
-            // la cámara igual queda funcionando sin filtro.
-            if (state.beautyConfig.on) {
-                try {
-                    await startBeauty();
-                } catch (e) {
-                    console.warn('Beauty start failed, continuing without filter:', e);
-                }
+                await Promise.race([
+                    track.applyConstraints(constraints),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error('constraints timeout')), 900))
+                ]);
+            } catch (e) {
+                continue;
             }
+            const s = track.getSettings ? track.getSettings() : {};
+            if (liveSettingsMatchProfile(s, profile)) return true;
+        }
+        return false;
+    }
 
-        } catch (err) {
-            // Una apertura vieja que falla tarde no debe tapar ni cambiar a la
-            // pantalla de conexión de la sesión nueva.
-            if (token !== state.cameraToken) return;
-            console.error('Camera error:', err);
-            // Si iOS denegó el permiso, se explica dónde activarlo; al volver
-            // a conectar la app lo reintenta sola (el prompt real ya lo mostró iOS).
-            const denegado = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
-            showStatus(denegado
-                ? t('native.permissionDenied')
-                : t('native.cameraError', { msg: err.message }), 'error');
-            connectBtn.disabled = false;
-            showScreen('connect');
+    async function applyLiveVideoLimits() {
+        const cap = (LENSVIA.BITRATE_BY_RES && LENSVIA.BITRATE_BY_RES[state.currentResolution])
+            || LENSVIA.BITRATE.high * 1000;
+        const fps = Math.max(1, Math.round(Number(state.currentFPS) || 30));
+        for (const rtc of Object.values(state.rtcs)) {
+            if (!rtc || !rtc.peerConnection) continue;
+            try {
+                await rtc.setVideoLimits({ maxBitrate: cap, maxFramerate: fps });
+            } catch (e) { /* noop */ }
         }
     }
 
-    // ─── Camera Capabilities ────────────────────────────────
+    // Sincroniza estado y botones con lo que la camara realmente entrega.
+    function syncQualityUI() {
+        const outTrack = state.stream?.getVideoTracks()[0];
+        if (!outTrack) return;
+        const rawTrack = state.rawVideoTrack && state.rawVideoTrack.readyState !== 'ended'
+            ? state.rawVideoTrack : outTrack;
+        const outS = outTrack.getSettings ? outTrack.getSettings() : {};
+        const rawS = rawTrack && rawTrack.getSettings ? rawTrack.getSettings() : {};
+        const outFps = Number(outS.frameRate) || 0;
+        const rawFps = Number(rawS.frameRate) || 0;
+        // No se pisa el fps pedido por el usuario con el de la camara cruda:
+        // el pipeline puede emitir a 60 aunque el sensor vaya a 20, y pisarlo
+        // hacia que un cambio de fps encolado se reescribiera al valor viejo.
+        if (!state.currentFPS) state.currentFPS = Math.round(rawFps || outFps || 60);
+
+        let w = 0;
+        let h = 0;
+        if (state.livePipeActive) {
+            if (localVideo.videoWidth && localVideo.videoHeight) {
+                w = localVideo.videoWidth;
+                h = localVideo.videoHeight;
+            } else if (state.beautyEngine === 'v2' && window.LensviaBeauty2 && LensviaBeauty2.getStats) {
+                const st = LensviaBeauty2.getStats();
+                if (st && st.width && st.height) { w = st.width; h = st.height; }
+            }
+        }
+        if (!w || !h) {
+            w = Number(outS.width) || 0;
+            h = Number(outS.height) || 0;
+        }
+        if ((!w || !h) && state.livePipeActive) {
+            w = Number(rawS.width) || 0;
+            h = Number(rawS.height) || 0;
+        }
+        if (!w || !h) {
+            w = Number(rawS.width) || 0;
+            h = Number(rawS.height) || 0;
+        }
+        if (!h) return;
+
+        const long = Math.max(w, h);
+        const short = Math.min(w, h);
+        let best = state.currentResolution || '1080p';
+        let bestD = 1e9;
+        for (const k of Object.keys(LENSVIA.RESOLUTIONS)) {
+            const r = LENSVIA.RESOLUTIONS[k];
+            const d = Math.abs(Math.max(r.width, r.height) - long) + Math.abs(Math.min(r.width, r.height) - short);
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        state.currentResolution = best;
+        updateResolutionLabel();
+        document.querySelectorAll('#resolution-group .toggle-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.value === best);
+        });
+        let bestFps = null;
+        let bestFpsD = 1e9;
+        document.querySelectorAll('#fps-group .toggle-btn').forEach(b => {
+            const d = Math.abs(parseInt(b.dataset.value) - state.currentFPS);
+            if (d < bestFpsD) { bestFpsD = d; bestFps = b.dataset.value; }
+        });
+        document.querySelectorAll('#fps-group .toggle-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.value === bestFps);
+        });
+        return { width: w, height: h, fps: state.currentFPS };
+    }
+
+    async function replaceLiveTracksOnRtcs() {
+        const v = state.stream && state.stream.getVideoTracks()[0];
+        const a = state.stream && state.stream.getAudioTracks()[0];
+        for (const rtc of Object.values(state.rtcs)) {
+            if (!rtc || !rtc.peerConnection) continue;
+            if (v) { try { await rtc.replaceVideoTrack(v); } catch (e) { /* noop */ } }
+            if (a) { try { await rtc.replaceAudioTrack(a); } catch (e) { /* noop */ } }
+        }
+    }
+
+    function cleanupStaleLivePeers() {
+        for (const id of Array.from(state.knownPeers)) {
+            const rtc = state.rtcs[id];
+            let st = 'closed';
+            try { st = (rtc && rtc.peerConnection) ? rtc.peerConnection.connectionState : 'closed'; } catch (e) { st = 'closed'; }
+            if (!rtc || st === 'closed' || st === 'failed') {
+                removePeer(id);
+            }
+        }
+    }
+
+    async function startCamera() {
+        if (state.mode !== 'scan') return;
+        const token = ++state.cameraToken;
+        state.cameraOpening = true;
+
+        // Activar la pantalla de camara de inmediato.
+        showScreen('camera');
+        try { disposeLiveCameraTracks(); } catch (e) { /* noop */ }
+
+        try {
+            try {
+                const opened = await openLiveCameraWhenAllowed(token);
+                if (!opened) return;
+                const stream = opened.stream;
+                if (token !== state.cameraToken || state.mode !== 'scan') {
+                    try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* noop */ }
+                    return;
+                }
+                state.stream = stream;
+                localVideo.srcObject = state.stream;
+                try {
+                    const playPromise = localVideo.play();
+                    if (playPromise && playPromise.catch) playPromise.catch(() => {});
+                } catch (e) { /* noop */ }
+
+                detectCapabilities();
+
+                const videoTrack = state.stream.getVideoTracks()[0];
+                state.rawVideoTrack = videoTrack;
+
+                await applyOrientation(state.orientation, { skipApply: true });
+                if (token !== state.cameraToken || state.mode !== 'scan' || state.stream !== stream) return;
+                watchDeviceOrientation();
+
+                setupAudioProcessing();
+                cleanupStaleLivePeers();
+                initWebRTC();
+                applyLiveGradeToPreview();
+
+                // La salida (belleza/filtro/reduccion a la resolucion pedida cuando
+                // la camara nego cio 4K60) se arranca sin bloquear la conexion WebRTC.
+                await syncLivePipeline(true, true);
+                if (token !== state.cameraToken || state.mode !== 'scan' || !state.stream) return;
+                syncQualityUI();
+                applyLiveGradeToPreview();
+                await replaceLiveTracksOnRtcs();
+                await applyLiveVideoLimits();
+                if (state.socket) {
+                    state.socket.emit('camera-status', {
+                        resolution: state.currentResolution,
+                        fps: state.currentFPS,
+                        micOn: state.micOn
+                    });
+                }
+            } catch (err) {
+                // Una apertura vieja que falla tarde no debe tapar ni cambiar a la
+                // pantalla de conexion de la sesion nueva.
+                if (token !== state.cameraToken) return;
+                console.error('Camera error:', err);
+                try { disposeLiveCameraTracks(); } catch (e) { /* noop */ }
+                const denegado = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+                showStatus(denegado
+                    ? t('native.permissionDenied')
+                    : t('native.cameraError', { msg: err.message }), 'error');
+                connectBtn.disabled = false;
+                showScreen('connect');
+            }
+        } finally {
+            if (token === state.cameraToken) {
+                state.cameraOpening = false;
+                if (state.liveQualityPending) {
+                    state.liveQualityPending = false;
+                    try { queueLiveQualityReconfig(); } catch (e) { /* noop */ }
+                }
+            }
+        }
+    }
+
     function detectCapabilities() {
         const videoTrack = state.stream.getVideoTracks()[0];
         if (!videoTrack) return;
@@ -1703,7 +1937,12 @@ facingMode: 'environment', // 'user' or 'environment'
     function setupAudioProcessing() {
         if (!state.stream || !state.stream.getAudioTracks().length) return;
         try {
-            state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            if (state.audioContext) {
+                try { state.audioContext.close(); } catch (e) { /* noop */ }
+                state.audioContext = null;
+                state.gainNode = null;
+            }
+            if (!state.audioContext) state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             const source = state.audioContext.createMediaStreamSource(state.stream);
             state.gainNode = state.audioContext.createGain();
             state.gainNode.gain.value = 1.0;
@@ -1714,6 +1953,8 @@ facingMode: 'environment', // 'user' or 'environment'
 
             const processedAudioTrack = destination.stream.getAudioTracks()[0];
             const originalAudioTrack = state.stream.getAudioTracks()[0];
+            state.rawAudioTrack = originalAudioTrack || null;
+            if (processedAudioTrack) processedAudioTrack.enabled = state.micOn !== false;
             if (originalAudioTrack && processedAudioTrack) {
                 state.stream.removeTrack(originalAudioTrack);
                 state.stream.addTrack(processedAudioTrack);
@@ -1723,173 +1964,562 @@ facingMode: 'environment', // 'user' or 'environment'
         }
     }
 
-    // ─── Camera Controls ────────────────────────────────────
-    async function switchCamera() {
-        state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+    // --- Live camera controls / beauty + filter pipeline ---
+    let liveQualityBusy = false;
+    let liveQualityQueued = false;
+    let liveQualityChain = Promise.resolve();
+    let orientationWatchBound = false;
 
-        const beautyReset = state.beautyOn;
-        if (beautyReset) {
-            const rawV = stopLiveBeautyEngine();
-            if (rawV && rawV.readyState !== 'ended') rawV.stop();
-            state.beautyOn = false;
+    function releaseLiveAudio() {
+        if (state.audioContext) {
+            try { state.audioContext.close(); } catch (e) { /* noop */ }
         }
-
-        state.stream.getTracks().forEach(track => track.stop());
-
-        const res = LENSVIA.RESOLUTIONS[state.currentResolution];
-        try {
-            state.stream = await openCameraStream({
-                facingMode: state.facingMode,
-                width: { ideal: res.width },
-                height: { ideal: res.height },
-                frameRate: { ideal: state.currentFPS }
-            });
-
-            localVideo.srcObject = state.stream;
-            detectCapabilities();
-            setupAudioProcessing();
-
-            for (const rtc of Object.values(state.rtcs)) {
-                if (rtc && rtc.peerConnection) {
-                    const videoTrack = state.stream.getVideoTracks()[0];
-                    const audioTrack = state.stream.getAudioTracks()[0];
-                    await rtc.replaceVideoTrack(videoTrack);
-                    if (audioTrack) await rtc.replaceAudioTrack(audioTrack);
-                }
-            }
-
-            state.rawVideoTrack = state.stream.getVideoTracks()[0];
-            const settings = state.stream.getVideoTracks()[0].getSettings();
-            resolutionLabel.textContent = `${settings.width}x${settings.height}`;
-
-            state.flashOn = false;
-            updateFlashUI();
-            applyVideoFilters();
-
-            if (beautyReset) await startBeauty();
-        } catch (err) {
-            console.error('Switch camera error:', err);
+        state.audioContext = null;
+        state.gainNode = null;
+        const rawAudio = state.rawAudioTrack;
+        state.rawAudioTrack = null;
+        if (rawAudio && rawAudio.readyState !== 'ended') {
+            try { rawAudio.stop(); } catch (e) { /* noop */ }
         }
     }
 
-    // ─── On-device Beauty (iPhone) ──────────────────────────
     function stopLiveBeautyEngine() {
+        state.livePipeActive = false;
+        state.liveGradeBurned = false;
+        state.beautyStarting = false;
         let rawV = null;
-        if (state.beautyEngine === 'v2') {
-            try { rawV = window.LensviaBeauty2 && LensviaBeauty2.stop(); } catch (e) { /* noop */ }
-        } else if (state.beautyEngine === 'v1') {
+        const eng = state.beautyEngine;
+        state.beautyEngine = null;
+        if (eng === 'v2' && window.LensviaBeauty2) {
+            try { rawV = LensviaBeauty2.stop(); } catch (e) { /* noop */ }
+        } else if (eng === 'v1' && window.LensviaBeauty) {
             try { rawV = LensviaBeauty.stop(); } catch (e) { /* noop */ }
         }
-        state.beautyEngine = null;
         return rawV || null;
     }
 
-    function configureLiveBeautyEngine(cfg) {
+    function disposeLiveCameraTracks() {
+        state.beautyStartToken++;
+        state.livePipeActive = false;
+        state.liveGradeBurned = false;
+        state.beautyStarting = false;
+        state.beautyOn = false;
+        state.livePipeQueued = false;
+        state.livePipeRestart = false;
+        state.liveQualityPending = false;
+        state.liveFilterSentKey = '';
+        stopLiveBeautyEngine();
+        const stopTrack = (t) => {
+            if (t && t.readyState !== 'ended') { try { t.stop(); } catch (e) { /* noop */ } }
+        };
+        if (state.stream) {
+            try { state.stream.getTracks().forEach(stopTrack); } catch (e) { /* noop */ }
+        }
+        stopTrack(state.rawVideoTrack);
+        state.rawVideoTrack = null;
+        state.stream = null;
+        releaseLiveAudio();
+        if (localVideo) localVideo.srcObject = null;
+    }
+
+    function liveGradeConfig() {
+        const filter = LENSVIA.FILTERS[state.currentFilter] ? state.currentFilter : 'none';
+        const num = (v, def) => {
+            const n = Number(v);
+            return isFinite(n) ? n : def;
+        };
+        return {
+            filter,
+            brightness: num(state.brightness, 100),
+            contrast: num(state.contrast, 100),
+            saturation: num(state.saturation, 100)
+        };
+    }
+
+    function liveGradeHasEffect(grade) {
+        return grade.filter !== 'none' || grade.brightness !== 100
+            || grade.contrast !== 100 || grade.saturation !== 100;
+    }
+
+    function computeLivePipelineDesired() {
+        const cfg = state.beautyConfig || {};
+        const faceMode = cfg.faceMode !== false;
+        const smooth = Number(cfg.smooth) || 0;
+        const glow = Number(cfg.glow) || 0;
+        const sharp = Number(cfg.sharp) || 0;
+        const beautyEffect = !!(cfg.on && faceMode && (smooth > 0 || glow > 0 || sharp > 0));
+        const grade = liveGradeConfig();
+        const hasGrade = liveGradeHasEffect(grade);
+        const res = LENSVIA.RESOLUTIONS[state.currentResolution] || LENSVIA.RESOLUTIONS['1080p'];
+        const orient = desiredOrientation();
+        const targetW = orient === 'portrait' ? res.height : res.width;
+        const targetH = orient === 'portrait' ? res.width : res.height;
+        const rawV = state.rawVideoTrack;
+        const s = rawV && rawV.getSettings ? rawV.getSettings() : {};
+        const rw = Number(s.width) || 0;
+        const rh = Number(s.height) || 0;
+        const capNeeded = !!(rw && rh && (rw > targetW || rh > targetH));
+        return {
+            beautyEffect,
+            grade,
+            hasGrade,
+            capNeeded,
+            needEngine: beautyEffect || hasGrade || capNeeded,
+            targetW,
+            targetH
+        };
+    }
+
+    function configureLiveBeautyEngine(desired) {
+        const cur = desired || computeLivePipelineDesired();
+        const cfg = state.beautyConfig || {};
+        const grade = cur.grade || liveGradeConfig();
+        const beautyEffect = !!cur.beautyEffect;
         try {
-            if (state.beautyEngine === 'v2') LensviaBeauty2.configure(cfg);
-            else if (state.beautyEngine === 'v1') LensviaBeauty.configure(cfg);
+            if (state.beautyEngine === 'v2') {
+                LensviaBeauty2.configure({
+                    smooth: beautyEffect ? (Number(cfg.smooth) || 0) : 0,
+                    glow: beautyEffect ? (Number(cfg.glow) || 0) : 0,
+                    sharp: beautyEffect ? (Number(cfg.sharp) || 0) : 0,
+                    faceMode: beautyEffect,
+                    filter: grade.filter,
+                    brightness: grade.brightness,
+                    contrast: grade.contrast,
+                    saturation: grade.saturation
+                });
+            } else if (state.beautyEngine === 'v1') {
+                LensviaBeauty.configure({
+                    smooth: beautyEffect ? (Number(cfg.smooth) || 0) : 0,
+                    glow: beautyEffect ? (Number(cfg.glow) || 0) : 0,
+                    sharp: beautyEffect ? (Number(cfg.sharp) || 0) : 0,
+                    faceMode: beautyEffect
+                });
+            }
         } catch (e) { /* noop */ }
     }
 
-    async function startBeauty() {
-        if (state.beautyOn || state.beautyStarting || !state.stream) return;
+    function applyLiveGradeToPreview() {
+        applyVideoFilters();
+    }
+
+    async function useRawLiveStream(replaceRtc) {
+        const rawV = state.rawVideoTrack;
+        if (!rawV) return;
+        const audioTracks = state.stream ? state.stream.getAudioTracks() : [];
+        const next = new MediaStream([rawV, ...audioTracks]);
+        state.stream = next;
+        state.livePipeActive = false;
+        state.liveGradeBurned = false;
+        if (localVideo) {
+            localVideo.srcObject = next;
+            try {
+                const p = localVideo.play();
+                if (p && p.catch) p.catch(() => {});
+            } catch (e) { /* noop */ }
+        }
+        applyLiveGradeToPreview();
+        if (replaceRtc !== false) {
+            for (const rtc of Object.values(state.rtcs)) {
+                if (!rtc || !rtc.peerConnection) continue;
+                try { await rtc.replaceVideoTrack(rawV); } catch (e) { /* noop */ }
+            }
+        }
+    }
+
+    function emitFilterToPC(force) {
+        if (!state.socket) return;
+        const burned = !!(state.livePipeActive && state.liveGradeBurned);
+        const filter = LENSVIA.FILTERS[state.currentFilter] ? state.currentFilter : 'none';
+        const key = filter + '|' + (burned ? '1' : '0');
+        if (!force && state.liveFilterSentKey === key) return;
+        state.liveFilterSentKey = key;
+        state.socket.emit('filter-change', { filter, burned });
+    }
+
+    function syncLivePipeline(restart, fromCameraOpening) {
+        if (state.mode !== 'scan') return Promise.resolve();
+        // Durante la apertura de camara los cambios remotos solo actualizan el
+        // estado: startCamera/reopenLiveCamera reconcilian al terminar. Si ya
+        // hay una reconciliacion en marcha, se encola para no perder el cambio.
+        if (state.cameraOpening && !fromCameraOpening) {
+            if (state.livePipeBusy) {
+                state.livePipeQueued = true;
+                return state.livePipeChain;
+            }
+            return Promise.resolve();
+        }
+        if (restart) state.livePipeRestart = true;
+        if (state.livePipeBusy) {
+            state.livePipeQueued = true;
+            return state.livePipeChain;
+        }
+        state.livePipeBusy = true;
+        state.livePipeChain = (async () => {
+            try {
+                do {
+                    state.livePipeQueued = false;
+                    const doRestart = !!state.livePipeRestart;
+                    state.livePipeRestart = false;
+                    await reconcileLivePipeline(doRestart);
+                } while ((state.livePipeQueued || state.livePipeRestart) && state.mode === 'scan');
+            } catch (e) {
+                console.warn('Live pipeline error:', e);
+            } finally {
+                state.livePipeBusy = false;
+                state.livePipeQueued = false;
+                state.livePipeRestart = false;
+            }
+        })();
+        return state.livePipeChain;
+    }
+
+    function stopStartedEngine(engine) {
+        try {
+            if (engine === 'v2' && window.LensviaBeauty2) LensviaBeauty2.stop();
+            else if (engine === 'v1' && window.LensviaBeauty) LensviaBeauty.stop();
+        } catch (e) { /* noop */ }
+    }
+
+    async function reconcileLivePipeline(restart) {
+        if (state.mode !== 'scan') return;
+        const rawV = state.rawVideoTrack;
         const token = ++state.beautyStartToken;
+        if (!rawV || rawV.readyState === 'ended') {
+            if (state.beautyEngine) stopLiveBeautyEngine();
+            state.livePipeActive = false;
+            state.liveGradeBurned = false;
+            state.beautyOn = false;
+            state.beautyStarting = false;
+            return;
+        }
         state.beautyStarting = true;
-        const rawStream = state.stream;
-        const rawV = rawStream.getVideoTracks()[0];
-        if (!rawV) { state.beautyStarting = false; return; }
-        const cfg = state.beautyConfig;
-        const opts = {
-            rawStream: rawStream,
-            fps: Math.min(60, state.currentFPS),
+        const desired = computeLivePipelineDesired();
+
+        if (!desired.needEngine) {
+            const hadEngine = !!state.beautyEngine || state.livePipeActive;
+            if (state.beautyEngine) stopLiveBeautyEngine();
+            if (hadEngine) {
+                await useRawLiveStream(true);
+            } else {
+                state.livePipeActive = false;
+                state.liveGradeBurned = false;
+                applyLiveGradeToPreview();
+            }
+            state.beautyOn = false;
+            state.beautyStarting = false;
+            emitFilterToPC();
+            updateResolutionLabel();
+            await applyLiveVideoLimits();
+            return;
+        }
+
+        if (state.livePipeActive && state.beautyEngine && !restart) {
+            configureLiveBeautyEngine(desired);
+            state.beautyOn = desired.beautyEffect;
+            state.liveGradeBurned = state.beautyEngine === 'v2';
+            applyLiveGradeToPreview();
+            state.beautyStarting = false;
+            emitFilterToPC();
+            return;
+        }
+
+        const wasActive = state.livePipeActive || !!state.beautyEngine;
+        if (state.beautyEngine) {
+            stopLiveBeautyEngine();
+            state.livePipeActive = false;
+            state.liveGradeBurned = false;
+        }
+        if (wasActive) {
+            await useRawLiveStream(true);
+            if (token !== state.beautyStartToken || state.mode !== 'scan' || state.rawVideoTrack !== rawV) {
+                state.beautyStarting = false;
+                return;
+            }
+        }
+
+        const audioTracks = state.stream ? state.stream.getAudioTracks() : [];
+        const source = new MediaStream([rawV]);
+        const cfg = state.beautyConfig || {};
+        const grade = desired.grade;
+        const fps = Math.max(15, Math.min(60, Math.round(Number(state.currentFPS) || 60)));
+        const baseOpts = {
+            rawStream: source,
+            fps,
+            maxWidth: desired.targetW,
             vendorBase: 'vendor/mediapipe/',
-            smooth: cfg.smooth,
-            glow: cfg.glow,
-            sharp: cfg.sharp,
-            faceMode: cfg.faceMode
+            smooth: desired.beautyEffect ? (Number(cfg.smooth) || 0) : 0,
+            glow: desired.beautyEffect ? (Number(cfg.glow) || 0) : 0,
+            sharp: desired.beautyEffect ? (Number(cfg.sharp) || 0) : 0,
+            faceMode: desired.beautyEffect,
+            waitDetector: false,
+            filter: grade.filter,
+            brightness: grade.brightness,
+            contrast: grade.contrast,
+            saturation: grade.saturation
         };
+
         let track = null;
         let engine = null;
-        // Mismo motor WebGL2 y mismo look que el filtro de captura que ya
-        // quedó pulido (máscara estable, nariz/mejillas naturales).
         if (window.LensviaBeauty2) {
             try {
-                track = await LensviaBeauty2.start(opts);
+                track = await LensviaBeauty2.start(baseOpts);
                 if (track) engine = 'v2';
             } catch (e) {
                 console.warn('Live beauty v2 failed:', e);
                 track = null;
             }
         }
-        // Red de seguridad: motor anterior si WebGL2 no está disponible.
-        if (!track && state.beautyConfig.on && window.LensviaBeauty) {
+        if (token !== state.beautyStartToken || state.mode !== 'scan' || state.rawVideoTrack !== rawV) {
+            if (engine === 'v2') stopStartedEngine('v2');
+            state.beautyStarting = false;
+            return;
+        }
+
+        let latest = computeLivePipelineDesired();
+        if (!track && latest.needEngine && !latest.beautyEffect && window.LensviaBeauty2) {
+            // Si fallo la deteccion de rostro pero aun hay filtro/color o
+            // reduccion de resolucion, el motor v2 sigue sirviendo sin detector.
             try {
-                track = await LensviaBeauty.start(opts);
+                track = await LensviaBeauty2.start(Object.assign({}, baseOpts, {
+                    smooth: 0, glow: 0, sharp: 0, faceMode: false,
+                    filter: latest.grade.filter,
+                    brightness: latest.grade.brightness,
+                    contrast: latest.grade.contrast,
+                    saturation: latest.grade.saturation
+                }));
+                if (track) engine = 'v2';
+            } catch (e) {
+                console.warn('Live filter pipeline v2 failed:', e);
+                track = null;
+            }
+            if (token !== state.beautyStartToken || state.mode !== 'scan' || state.rawVideoTrack !== rawV) {
+                if (engine === 'v2') stopStartedEngine('v2');
+                state.beautyStarting = false;
+                return;
+            }
+        }
+        if (!track && latest.needEngine && latest.beautyEffect && !latest.hasGrade && window.LensviaBeauty) {
+            // Red de seguridad: motor anterior si WebGL2 no esta disponible.
+            try {
+                track = await LensviaBeauty.start({
+                    rawStream: source,
+                    fps,
+                    vendorBase: 'vendor/mediapipe/',
+                    smooth: Number(cfg.smooth) || 0,
+                    glow: Number(cfg.glow) || 0,
+                    sharp: Number(cfg.sharp) || 0,
+                    faceMode: true
+                });
                 if (track) engine = 'v1';
             } catch (e) {
                 console.warn('Live beauty v1 failed:', e);
                 track = null;
             }
+            if (token !== state.beautyStartToken || state.mode !== 'scan' || state.rawVideoTrack !== rawV) {
+                if (engine === 'v1') stopStartedEngine('v1');
+                state.beautyStarting = false;
+                return;
+            }
         }
-        // Si el detector no cargó o se salió del modo cámara mientras cargaba,
-        // se detiene el track procesado para no reactivar una sesión cerrada.
-        if (track && (state.stream !== rawStream || !state.beautyConfig.on || token !== state.beautyStartToken)) {
-            try {
-                if (engine === 'v2') LensviaBeauty2.stop();
-                else if (engine === 'v1') LensviaBeauty.stop();
-            } catch (e) { /* noop */ }
-            track = null;
-            engine = null;
-        }
+
         if (!track) {
-            // Solo se limpia el estado si este arranque sigue siendo el vigente:
-            // uno viejo que termina tarde no debe pisar la sesión nueva.
             if (token === state.beautyStartToken) {
                 state.beautyEngine = null;
+                state.livePipeActive = false;
+                state.liveGradeBurned = false;
+                state.beautyOn = false;
                 state.beautyStarting = false;
-                // Si se descartó el arranque por un cambio de cámara o de sesión
-                // mientras cargaba el detector, se reintenta con el stream actual.
-                if (state.beautyConfig.on && state.stream && state.stream !== rawStream) {
-                    setTimeout(() => { startBeauty(); }, 0);
-                }
+                applyLiveGradeToPreview();
+                emitFilterToPC();
+                updateResolutionLabel();
+                await applyLiveVideoLimits();
             }
             return;
         }
-        const audioTracks = rawStream.getAudioTracks();
-        state.rawVideoTrack = rawV;
+
+        latest = computeLivePipelineDesired();
+        if (!latest.needEngine) {
+            stopStartedEngine(engine);
+            state.beautyEngine = null;
+            state.livePipeActive = false;
+            state.liveGradeBurned = false;
+            state.beautyOn = false;
+            state.beautyStarting = false;
+            await useRawLiveStream(true);
+            emitFilterToPC();
+            return;
+        }
+
         state.beautyEngine = engine;
-        // Por si llegó un ajuste del PC mientras cargaba el detector.
-        configureLiveBeautyEngine(state.beautyConfig);
-        // No se quita el track crudo de rawStream: el motor lo usa como
-        // fuente interna. El <video> local y WebRTC pasan al track procesado.
-        state.stream = new MediaStream([track, ...audioTracks]);
-        state.beautyOn = true;
+        state.livePipeActive = true;
+        state.liveGradeBurned = engine === 'v2';
+        state.beautyOn = latest.beautyEffect;
         state.beautyStarting = false;
-        localVideo.srcObject = state.stream;
+        configureLiveBeautyEngine(latest);
+
+        state.stream = new MediaStream([track, ...audioTracks]);
+        if (localVideo) {
+            localVideo.srcObject = state.stream;
+            try {
+                const p = localVideo.play();
+                if (p && p.catch) p.catch(() => {});
+            } catch (e) { /* noop */ }
+        }
+        applyLiveGradeToPreview();
+        emitFilterToPC();
+        updateResolutionLabel();
         for (const rtc of Object.values(state.rtcs)) {
-            if (rtc && rtc.peerConnection) await rtc.replaceVideoTrack(track);
+            if (!rtc || !rtc.peerConnection) continue;
+            try { await rtc.replaceVideoTrack(track); } catch (e) { /* noop */ }
+        }
+        await applyLiveVideoLimits();
+    }
+
+    async function reopenLiveCamera(reason) {
+        if (state.mode !== 'scan') return false;
+        const token = ++state.cameraToken;
+        state.cameraOpening = true;
+        disposeLiveCameraTracks();
+        try {
+            let opened = null;
+            try {
+                opened = await openLiveCameraWhenAllowed(token);
+            } catch (err) {
+                if (token !== state.cameraToken) return false;
+                console.error('Camera reopen error:', err);
+                const denegado = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+                showStatus(denegado
+                    ? t('native.permissionDenied')
+                    : t('native.cameraError', { msg: err.message }), 'error');
+                connectBtn.disabled = false;
+                returnToConnect();
+                return false;
+            }
+            if (!opened) return false;
+            const stream = opened.stream;
+            if (token !== state.cameraToken || state.mode !== 'scan') {
+                try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* noop */ }
+                return false;
+            }
+            state.stream = stream;
+            const videoTrack = stream.getVideoTracks()[0];
+            state.rawVideoTrack = videoTrack;
+            localVideo.srcObject = state.stream;
+            try {
+                const p = localVideo.play();
+                if (p && p.catch) p.catch(() => {});
+            } catch (e) { /* noop */ }
+            detectCapabilities();
+            await applyOrientation(state.orientation, { skipApply: true });
+            if (token !== state.cameraToken || state.mode !== 'scan') return false;
+            watchDeviceOrientation();
+            setupAudioProcessing();
+            applyLiveGradeToPreview();
+            await syncLivePipeline(true, true);
+            if (token !== state.cameraToken || state.mode !== 'scan') return false;
+            syncQualityUI();
+            applyLiveGradeToPreview();
+            await replaceLiveTracksOnRtcs();
+            await applyLiveVideoLimits();
+            if (Object.keys(state.rtcs).length === 0 && state.socket) initWebRTC();
+            state.flashOn = false;
+            updateFlashUI();
+            if (state.socket) {
+                state.socket.emit('camera-status', {
+                    resolution: state.currentResolution,
+                    fps: state.currentFPS,
+                    micOn: state.micOn
+                });
+            }
+            return true;
+        } finally {
+            if (token === state.cameraToken) {
+                state.cameraOpening = false;
+                if (state.liveQualityPending) {
+                    state.liveQualityPending = false;
+                    try { queueLiveQualityReconfig(); } catch (e) { /* noop */ }
+                }
+            }
         }
     }
 
-    function stopBeauty() {
-        state.beautyStartToken++;
-        state.beautyStarting = false;
-        if (!state.beautyOn) {
-            if (state.beautyEngine) {
-                try { stopLiveBeautyEngine(); } catch (e) { /* noop */ }
-            }
+    async function switchCamera() {
+        if (state.mode !== 'scan' || state.cameraOpening) return;
+        state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+        await reopenLiveCamera('switch');
+    }
+
+    async function applyLiveQualityNow() {
+        if (state.mode !== 'scan' || !state.rawVideoTrack || state.rawVideoTrack.readyState === 'ended') {
+            applyLiveGradeToPreview();
             return;
         }
-        const processedStream = state.stream;
-        const audioTracks = processedStream ? processedStream.getAudioTracks() : [];
-        const rawV = stopLiveBeautyEngine() || state.rawVideoTrack;
-        state.rawVideoTrack = rawV || state.rawVideoTrack;
-        state.beautyOn = false;
-        state.stream = new MediaStream([...(rawV ? [rawV] : []), ...audioTracks]);
-        localVideo.srcObject = state.stream;
-        for (const rtc of Object.values(state.rtcs)) {
-            if (rtc && rtc.peerConnection && rawV) rtc.replaceVideoTrack(rawV);
+        const rawTrack = state.rawVideoTrack;
+        const profile = liveTargetProfile();
+        const cur = rawTrack.getSettings ? rawTrack.getSettings() : {};
+        if (liveSettingsMatchProfile(cur, profile)) {
+            await syncLivePipeline(true);
+            if (state.mode !== 'scan' || state.rawVideoTrack !== rawTrack) return;
+            syncQualityUI();
+            applyLiveGradeToPreview();
+            await applyLiveVideoLimits();
+            return;
         }
+        const ok = await applyLiveProfileConstraints(rawTrack, profile);
+        if (state.mode !== 'scan' || state.rawVideoTrack !== rawTrack) return;
+        if (ok) {
+            await syncLivePipeline(true);
+            if (state.mode !== 'scan' || state.rawVideoTrack !== rawTrack) return;
+            syncQualityUI();
+            applyLiveGradeToPreview();
+            await applyLiveVideoLimits();
+            return;
+        }
+        await reopenLiveCamera('quality');
+    }
+
+    function queueLiveQualityReconfig() {
+        if (state.mode !== 'scan') {
+            applyLiveGradeToPreview();
+            return Promise.resolve();
+        }
+        // Si la camara se esta abriendo/reabriendo, se marca pendiente para
+        // aplicar el cambio apenas termine la apertura (la negociacion en
+        // curso pudo haberse iniciado con la resolucion/fps anteriores).
+        if (state.cameraOpening) {
+            state.liveQualityPending = true;
+            return Promise.resolve();
+        }
+        if (!state.rawVideoTrack) {
+            applyLiveGradeToPreview();
+            return Promise.resolve();
+        }
+        if (liveQualityBusy) {
+            liveQualityQueued = true;
+            return liveQualityChain;
+        }
+        liveQualityBusy = true;
+        liveQualityChain = (async () => {
+            try {
+                do {
+                    liveQualityQueued = false;
+                    await applyLiveQualityNow();
+                } while (liveQualityQueued && state.mode === 'scan');
+            } catch (e) {
+                console.warn('Live quality reconfig error:', e);
+            } finally {
+                liveQualityBusy = false;
+            }
+        })();
+        return liveQualityChain;
+    }
+
+    async function startBeauty() {
+        return syncLivePipeline();
+    }
+
+    function stopBeauty() {
+        return syncLivePipeline();
     }
 
     const BEAUTY_CFG_KEY = 'lensvia-beauty-config';
@@ -1976,18 +2606,13 @@ facingMode: 'environment', // 'user' or 'environment'
     function applyBeautyConfig(cfg) {
         state.beautyConfig = Object.assign({}, state.beautyConfig, cfg);
         saveBeautyConfig();
-        if (cfg.on) {
-            if (!state.beautyOn) startBeauty();
-            else configureLiveBeautyEngine(state.beautyConfig);
-        } else if (state.beautyOn || state.beautyStarting || state.beautyEngine) {
-            stopBeauty();
-        }
+        if (state.mode === 'scan') syncLivePipeline();
         syncFilterSheet();
     }
 
-    // Un slider del filtro. En la cámara de captura edita su propia config
-    // (independiente de la transmisión al PC); si algún día se abre fuera de
-    // captura, sigue respetando la belleza en vivo.
+    // Un slider del filtro. En la camara de captura edita su propia config
+    // (independiente de la transmision al PC); si se usa fuera de captura,
+    // sigue respetando la belleza en vivo.
     function setBeautyParam(key, value) {
         if (state.mode === 'capture') {
             const cfg = state.captureBeautyConfig;
@@ -2008,16 +2633,11 @@ facingMode: 'environment', // 'user' or 'environment'
             syncBeautyUI();
             updateCaptureBeautyUI();
         }
-        configureLiveBeautyEngine(state.beautyConfig);
-        if (!state.beautyOn) {
-            startBeauty();
-        }
+        syncLivePipeline();
         emitBeautyToPC();
         syncFilterSheet();
         syncSettingsView();
     }
-
-    // ─── Hoja de configuración del filtro ──────────────────
 
     function syncFilterSheet() {
         const cfg = activeBeautyConfig();
@@ -2187,94 +2807,71 @@ facingMode: 'environment', // 'user' or 'environment'
     }
 
     async function changeResolution(preset) {
+        if (!LENSVIA.RESOLUTIONS[preset]) return;
         state.currentResolution = preset;
-
-        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
-        if (track) {
-            await applyVideoProfile(track);
-
-            updateResolutionLabel();
-            setTimeout(updateResolutionLabel, 300);
-            applyPreviewOrientation(realTrackOrientation());
+        document.querySelectorAll('#resolution-group .toggle-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.value === preset);
+        });
+        if (state.mode === 'scan' && state.rawVideoTrack) {
+            await queueLiveQualityReconfig();
         }
-
-        // El tope de bitrate SÍ cambia con la resolución (antes quedaba fijo).
-        const cap = (LENSVIA.BITRATE_BY_RES && LENSVIA.BITRATE_BY_RES[preset])
-            || LENSVIA.BITRATE.high * 1000;
-        for (const id of Object.keys(state.rtcs)) {
-            try {
-                await state.rtcs[id].setVideoLimits({ maxBitrate: cap, maxFramerate: state.currentFPS });
-            } catch (e) {}
-        }
-
+        updateResolutionLabel();
+        setTimeout(updateResolutionLabel, 300);
+        applyPreviewOrientation(realTrackOrientation());
         if (state.socket) {
-            state.socket.emit('camera-status', { resolution: preset });
+            state.socket.emit('camera-status', { resolution: state.currentResolution });
         }
     }
 
     async function changeFPS(fps) {
-        state.currentFPS = fps;
-
-        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
-        if (track) {
-            await applyVideoProfile(track);
-            updateResolutionLabel();
-            setTimeout(updateResolutionLabel, 300);
+        const n = parseInt(fps, 10);
+        if (!isFinite(n) || n <= 0) return;
+        state.currentFPS = n;
+        document.querySelectorAll('#fps-group .toggle-btn').forEach(b => {
+            b.classList.toggle('active', parseInt(b.dataset.value, 10) === n);
+        });
+        if (state.mode === 'scan' && state.rawVideoTrack) {
+            await queueLiveQualityReconfig();
         }
-
-        for (const id of Object.keys(state.rtcs)) {
-            try {
-                await state.rtcs[id].setVideoLimits({ maxFramerate: fps });
-            } catch (e) {}
-        }
-
-        // La belleza fija su ritmo al arrancar: reiniciarla para que tome los fps
-        if (state.stream && state.beautyOn) {
-            try {
-                stopBeauty();
-                await startBeauty();
-            } catch (e) {
-                console.warn('Beauty restart error:', e);
-            }
-        }
-
+        updateResolutionLabel();
+        setTimeout(updateResolutionLabel, 300);
         if (state.socket) {
-            state.socket.emit('camera-status', { fps });
+            state.socket.emit('camera-status', { fps: state.currentFPS });
         }
     }
 
-    function applyFilter(filterName) {
+    function applyFilter(filterName, opts) {
+        if (!LENSVIA.FILTERS[filterName]) filterName = 'none';
         state.currentFilter = filterName;
-        const filterDef = LENSVIA.FILTERS[filterName];
-        if (filterDef) {
-            localVideo.style.filter = filterDef.css === 'none' ? '' : filterDef.css;
-        }
+        document.querySelectorAll('#filter-group .filter-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.value === filterName);
+        });
         applyVideoFilters();
-
-        if (state.socket) {
-            state.socket.emit('filter-change', { filter: filterName });
+        if (state.mode === 'scan') {
+            if (opts && opts.fromRemote) state.liveFilterSentKey = '';
+            if (state.rawVideoTrack) syncLivePipeline();
+            else emitFilterToPC(true);
         }
     }
 
     function applyVideoFilters() {
+        if (state.livePipeActive && state.liveGradeBurned) {
+            // El filtro y los ajustes ya van horneados en el track que se envia
+            // al PC: no se vuelven a aplicar en CSS sobre el preview.
+            localVideo.style.filter = 'none';
+            return;
+        }
         const filterDef = LENSVIA.FILTERS[state.currentFilter] || LENSVIA.FILTERS.none;
-        let cssFilter = filterDef.css === 'none' ? '' : filterDef.css;
+        const cssFilter = filterDef.css === 'none' ? '' : filterDef.css;
 
         const adjustments = [];
-        if (state.brightness !== 100) adjustments.push(`brightness(${state.brightness / 100})`);
-        if (state.contrast !== 100) adjustments.push(`contrast(${state.contrast / 100})`);
-        if (state.saturation !== 100) adjustments.push(`saturate(${state.saturation / 100})`);
+        if (state.brightness !== 100) adjustments.push('brightness(' + (state.brightness / 100) + ')');
+        if (state.contrast !== 100) adjustments.push('contrast(' + (state.contrast / 100) + ')');
+        if (state.saturation !== 100) adjustments.push('saturate(' + (state.saturation / 100) + ')');
 
         localVideo.style.filter = [cssFilter, ...adjustments].filter(Boolean).join(' ') || 'none';
     }
 
-    // ─── Orientación REAL de la cámara ────────────────────────────────
-    // Antes esto solo aplicaba una clase CSS con transform: rotate al preview:
-    // la cámara NUNCA cambiaba de formato y el PC seguía recibiendo el video
-    // horizontal. Ahora se cambia de verdad, se comprueba lo que la cámara
-    // entregó y se le avisa al PC para que su ventana se ponga vertical.
-
-    // Cómo está sostenido el teléfono ahora mismo.
     function physicalOrientation() {
         let ang = null;
         if (screen.orientation && typeof screen.orientation.angle === 'number') ang = screen.orientation.angle;
@@ -2357,23 +2954,31 @@ facingMode: 'environment', // 'user' or 'environment'
         localVideo.classList.toggle('horizontal', real !== 'portrait');
     }
 
-    async function applyOrientation(mode) {
+    async function applyOrientation(mode, opts) {
         if (LOCK_LANDSCAPE) mode = 'landscape';
+        const changed = state.orientation !== mode;
         state.orientation = mode;
         document.querySelectorAll('#orientation-group .toggle-btn').forEach(b => {
             b.classList.toggle('active', b.dataset.value === mode);
         });
 
-        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
+        if (state.mode === 'scan' && !(opts && opts.skipApply) && changed && state.rawVideoTrack) {
+            const profile = liveTargetProfile();
+            const ok = await applyLiveProfileConstraints(state.rawVideoTrack, profile);
+            if (state.mode !== 'scan') return realTrackOrientation();
+            if (!ok) {
+                await reopenLiveCamera('orientation');
+                return realTrackOrientation();
+            }
+            await syncLivePipeline(true);
+            syncQualityUI();
+            applyLiveGradeToPreview();
+            await applyLiveVideoLimits();
+        }
 
-        if (track) await applyVideoProfile(track);
-
-        // Manda lo que la cámara entregó de verdad: hay teléfonos que giran
-        // solos según cómo se sostienen, y otros que ignoran las dimensiones
-        // pedidas. El PC se informa del formato real, no del pedido.
         const real = realTrackOrientation();
         applyPreviewOrientation(real);
-
+        const track = state.rawVideoTrack || state.stream?.getVideoTracks()[0];
         const s = track && track.getSettings ? track.getSettings() : null;
         if (state.socket) {
             state.socket.emit('camera-status', {
@@ -2387,8 +2992,7 @@ facingMode: 'environment', // 'user' or 'environment'
         return real;
     }
 
-    // En "Auto" se sigue la rotación física del teléfono. Con retardo corto
-    // para no pedir la cámara en cada pompadeo del sensor.
+    // En "Auto" se sigue la rotacion fisica del telefono con retardo corto.
     let orientRotateTimer = null;
     function onDeviceRotate() {
         if (LOCK_LANDSCAPE) {
@@ -2401,6 +3005,8 @@ facingMode: 'environment', // 'user' or 'environment'
         orientRotateTimer = setTimeout(() => { applyOrientation('auto'); }, 400);
     }
     function watchDeviceOrientation() {
+        if (orientationWatchBound) return;
+        orientationWatchBound = true;
         if (screen.orientation && screen.orientation.addEventListener) {
             screen.orientation.addEventListener('change', onDeviceRotate);
         } else {
@@ -2527,10 +3133,11 @@ facingMode: 'environment', // 'user' or 'environment'
         });
 
         state.socket.on('filter-change', (data) => {
+            if (!data || !data.filter) return;
             document.querySelectorAll('#filter-group .filter-btn').forEach(b => {
                 b.classList.toggle('active', b.dataset.value === data.filter);
             });
-            applyFilter(data.filter);
+            applyFilter(data.filter, { fromRemote: true });
         });
 
         state.socket.on('brightness-change', (data) => {
@@ -2538,6 +3145,7 @@ facingMode: 'environment', // 'user' or 'environment'
             $('#brightness-slider').value = data.value;
             $('#brightness-value').textContent = data.value + '%';
             applyVideoFilters();
+            if (state.mode === 'scan') syncLivePipeline();
         });
 
         state.socket.on('contrast-change', (data) => {
@@ -2545,6 +3153,7 @@ facingMode: 'environment', // 'user' or 'environment'
             $('#contrast-slider').value = data.value;
             $('#contrast-value').textContent = data.value + '%';
             applyVideoFilters();
+            if (state.mode === 'scan') syncLivePipeline();
         });
 
         state.socket.on('saturation-change', (data) => {
@@ -2552,6 +3161,7 @@ facingMode: 'environment', // 'user' or 'environment'
             $('#saturation-slider').value = data.value;
             $('#saturation-value').textContent = data.value + '%';
             applyVideoFilters();
+            if (state.mode === 'scan') syncLivePipeline();
         });
 
         state.socket.on('mic-gain', (data) => {
@@ -6302,14 +6912,10 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
     function disconnect() {
         if (state.connectTimer) { clearTimeout(state.connectTimer); state.connectTimer = null; }
         if (state.autoJoinTimer) { clearTimeout(state.autoJoinTimer); state.autoJoinTimer = null; }
-        Object.values(state.rtcs).forEach(rtc => rtc.close());
+        Object.values(state.rtcs).forEach(rtc => { try { rtc.close(); } catch (e) { /* noop */ } });
         if (state.socket) state.socket.disconnect();
-        if (state.beautyOn) { try { stopLiveBeautyEngine(); } catch (e) { /* noop */ } state.beautyOn = false; }
-        if (state.rawVideoTrack) { try { state.rawVideoTrack.stop(); } catch (e) { /* noop */ } state.rawVideoTrack = null; }
-        if (state.stream) state.stream.getTracks().forEach(t => t.stop());
-        if (state.audioContext) state.audioContext.close();
+        disposeLiveCameraTracks();
 
-        state.stream = null;
         state.rtcs = {};
         state.knownPeers.clear();
         state.socket = null;
@@ -6320,7 +6926,7 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
         showStatus(t('native.disconnected'), '');
     }
 
-    // ─── Keep Awake & Lifecycle ─────────────────────────────
+    // --- Keep Awake & Lifecycle ---
     async function requestWakeLock() {
         try {
             if ('wakeLock' in navigator) {
@@ -6350,9 +6956,12 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
 
         if (state.mode !== 'scan') return;
 
-        if (state.stream) {
-            const videoTrack = state.stream.getVideoTracks()[0];
-            if (videoTrack && videoTrack.readyState === 'ended') {
+        if (state.stream || state.rawVideoTrack) {
+            const outTrack = state.stream && state.stream.getVideoTracks()[0];
+            const rawTrack = state.rawVideoTrack;
+            const outEnded = !outTrack || outTrack.readyState === 'ended';
+            const rawEnded = !rawTrack || rawTrack.readyState === 'ended';
+            if (outEnded || rawEnded) {
                 startCamera();
             }
         }
@@ -6395,9 +7004,9 @@ registerProcessor('lensvia-pcm-tap', LensviaPcmTap);
             updateCaptureBeautyUI();
             return;
         }
-        if (state.beautyOn) stopBeauty();
         state.beautyConfig.on = false;
         state.beautyConfig.faceMode = true;
+        try { syncLivePipeline(); } catch (e) { /* noop */ }
         syncBeautyUI();
         if (beautyToggle) beautyToggle.textContent = t('beauty.error');
     });

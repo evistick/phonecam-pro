@@ -59,6 +59,7 @@
         smoothCanvas: null,
         smoothCtx: null,
         currentFilter: 'none',
+        filterBurned: false,
         brightness: 0,
         contrast: 0,
         saturation: 0,
@@ -178,6 +179,8 @@ state.socket.on('peer-joined', (data) => {
             if (data.role === 'mobile') {
                 console.log('📱 Mobile peer joined');
                 updateConnectionBadge('connecting');
+                state.filterBurned = false;
+                applyPreviewFilter();
                 showToast(t('toast.phoneConnected'), 'success');
                 // Si el RTC no existe (por ejemplo tras una reconexión del teléfono,
                 // en la que lo cerramos con peer-left), crearlo de nuevo para poder
@@ -200,6 +203,7 @@ state.socket.on('peer-joined', (data) => {
                 updateConnectionBadge('disconnected');
                 showVideoPanel(false);
                 state.remoteStream = null;
+                state.filterBurned = false;
                 // Si la fuente es micrófono/computadora, el audio sigue en vivo.
                 if ((state.audioSource || 'phone') === 'phone') teardownAudioMonitor();
                 if (state.vcamActive) {
@@ -226,6 +230,9 @@ state.socket.on('peer-joined', (data) => {
             const filterDef = LENSVIA.FILTERS[data.filter];
             if (filterDef) {
                 state.currentFilter = data.filter;
+                // El iPhone puede hornear el filtro en el vídeo que envía:
+                // en ese caso no hay que volver a aplicarlo aquí (doble filtro).
+                state.filterBurned = !!data.burned;
                 $('#d-filter-select').value = data.filter;
                 applyPreviewFilter();
             }
@@ -809,11 +816,13 @@ state.socket.on('peer-joined', (data) => {
 
     // Filtro de SALIDA del programa: preset + brillo/contraste/saturación.
     // Se aplica igual al preview, a las capturas y a la cámara virtual,
-    // sin tocar lo que envía el teléfono.
+    // sin tocar lo que envía el teléfono. Si el móvil ya hornéo el filtro en
+    // el vídeo (filterBurned), se omite el preset para no aplicarlo dos veces;
+    // los ajustes de brillo/contraste/saturación del PC se mantienen.
     function outputFilterCSS() {
         const parts = [];
         const def = LENSVIA.FILTERS[state.currentFilter];
-        if (def && def.css && def.css !== 'none') parts.push(def.css);
+        if (!state.filterBurned && def && def.css && def.css !== 'none') parts.push(def.css);
         if (state.brightness !== 0) parts.push(`brightness(${1 + state.brightness / 100})`);
         if (state.contrast !== 0) parts.push(`contrast(${1 + state.contrast / 100})`);
         if (state.saturation !== 0) parts.push(`saturate(${1 + state.saturation / 100})`);
@@ -1532,6 +1541,21 @@ state.socket.on('peer-joined', (data) => {
     // Restaura en la interfaz los ajustes guardados.
     function restoreSettingsUI() {
         const s = loadSettings();
+        // Resolución y fps también deben volver al estado antes de que
+        // setBeautyEnabled() guarde: si no, saveSettings() los borraba y el
+        // PC dejaba de enviarlos al móvil al conectarse.
+        if (s.resolution) {
+            state.resolution = s.resolution;
+            document.querySelectorAll('#d-res-group button').forEach(b => {
+                b.classList.toggle('active', b.dataset.value === s.resolution);
+            });
+        }
+        if (s.fps) {
+            state.fps = Number(s.fps);
+            document.querySelectorAll('#d-fps-group button').forEach(b => {
+                b.classList.toggle('active', parseInt(b.dataset.value, 10) === Number(s.fps));
+            });
+        }
         const setSlider = (id, valId, key, value, suffix) => {
             if (value === undefined || value === null) return;
             const el = $(id);
@@ -1680,6 +1704,9 @@ state.socket.on('peer-joined', (data) => {
             const filterDef = LENSVIA.FILTERS[filterName];
             if (filterDef) {
                 state.currentFilter = filterName;
+                // El móvil avisará con filter-change { burned } cuando lo
+                // hornee; mientras tanto se muestra con CSS local.
+                state.filterBurned = false;
                 applyPreviewFilter();
             }
             saveSettings();

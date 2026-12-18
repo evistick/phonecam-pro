@@ -39,6 +39,64 @@
     const RING_LEFT_EYE = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246];
     const RING_RIGHT_EYE = [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398];
 
+    // Mismos indices que el filtro de captura (y mismos colores) para que el
+    // directo al PC se vea igual que la foto/video.
+    const FILTER_INDEX = {
+        none: 0, grayscale: 1, sepia: 2, vintage: 3, contrast: 4,
+        invert: 5, warm: 6, cool: 7, saturate: 8
+    };
+
+    const GRADE_GLSL = [
+        'uniform int uFilter;',
+        'uniform vec3 uGrade;',
+        'vec3 sepiaColor(vec3 c) {',
+        '  return vec3(',
+        '    dot(c, vec3(0.393, 0.769, 0.189)),',
+        '    dot(c, vec3(0.349, 0.686, 0.168)),',
+        '    dot(c, vec3(0.272, 0.534, 0.131))',
+        '  );',
+        '}',
+        'vec3 saturateColor(vec3 c, float s) {',
+        '  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));',
+        '  return mix(vec3(l), c, s);',
+        '}',
+        'vec3 contrastColor(vec3 c, float v) {',
+        '  return (c - 0.5) * v + 0.5;',
+        '}',
+        'vec3 hueRotate(vec3 c, float a) {',
+        '  float cs = cos(a);',
+        '  float sn = sin(a);',
+        '  vec3 k = vec3(0.57735);',
+        '  return c * cs + cross(k, c) * sn + k * dot(k, c) * (1.0 - cs);',
+        '}',
+        'vec3 applyGrade(vec3 c) {',
+        '  if (uFilter == 1) {',
+        '    c = vec3(dot(c, vec3(0.2126, 0.7152, 0.0722)));',
+        '  } else if (uFilter == 2) {',
+        '    c = sepiaColor(c);',
+        '  } else if (uFilter == 3) {',
+        '    c = mix(c, sepiaColor(c), 0.5);',
+        '    c = contrastColor(c, 1.2) * 0.9;',
+        '  } else if (uFilter == 4) {',
+        '    c = contrastColor(c, 1.8) * 1.1;',
+        '  } else if (uFilter == 5) {',
+        '    c = 1.0 - c;',
+        '  } else if (uFilter == 6) {',
+        '    c = mix(c, sepiaColor(c), 0.3);',
+        '    c = saturateColor(c, 1.4) * 1.05;',
+        '  } else if (uFilter == 7) {',
+        '    c = saturateColor(c, 0.8);',
+        '    c = hueRotate(c, 3.14159265) * 1.05;',
+        '  } else if (uFilter == 8) {',
+        '    c = saturateColor(c, 2.5);',
+        '  }',
+        '  c *= uGrade.x;',
+        '  c = (c - 0.5) * uGrade.y + 0.5;',
+        '  c = saturateColor(c, uGrade.z);',
+        '  return c;',
+        '}'
+    ].join('\n');
+
     function convexHull(pts) {
         pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
         const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -72,7 +130,8 @@
         active: false,
         gen: 0,
         raf: 0,
-        params: { smooth: 40, glow: 40, sharp: 0, faceMode: true },
+        params: { smooth: 40, glow: 40, sharp: 0, faceMode: true, filter: 'none', brightness: 100, contrast: 100, saturation: 100 },
+        detReqPending: false,
         rawStream: null,
         rawTrack: null,
         vendorBase: 'vendor/mediapipe/',
@@ -158,9 +217,12 @@
         'out vec4 outColor;'
     ].join('\n');
 
-    const FS_COPY = FS_HEAD + [
+    const FS_COPY = FS_HEAD + '\n' + GRADE_GLSL + '\n' + [
         'uniform sampler2D uTex;',
-        'void main() { outColor = vec4(texture(uTex, vUv).rgb, 1.0); }'
+        'void main() {',
+        '  vec3 c = texture(uTex, vUv).rgb;',
+        '  outColor = vec4(clamp(applyGrade(c), 0.0, 1.0), 1.0);',
+        '}'
     ].join('\n');
 
     const FS_DOWN = FS_HEAD + [
@@ -217,7 +279,7 @@
         '}'
     ].join('\n');
 
-    const FS_FINAL = FS_HEAD + [
+    const FS_FINAL = FS_HEAD + '\n' + GRADE_GLSL + '\n' + [
         'uniform sampler2D uVideo;',
         'uniform sampler2D uFine;',
         'uniform sampler2D uSmooth;',
@@ -297,6 +359,7 @@
         '  float hi = smoothstep(0.72, 0.99, outY);',
         '  res += uGlowK * 0.012 * hi * vec3(1.0, 0.998, 0.99);',
         '  res = mix(s, res, m);',
+        '  res = applyGrade(res);',
         '  res += (hash(gl_FragCoord.xy) - 0.5) / 255.0;',
         '  outColor = vec4(clamp(res, 0.0, 1.0), 1.0);',
         '}'
@@ -845,12 +908,25 @@
         } catch (e) { /* frame no listo */ }
     }
 
+    function filterUniforms(pr, gl) {
+        const num = (v, def) => {
+            const n = Number(v);
+            return isFinite(n) ? n : def;
+        };
+        const br = Math.max(0.05, Math.min(3, num(b.params.brightness, 100) / 100));
+        const co = Math.max(0.05, Math.min(3, num(b.params.contrast, 100) / 100));
+        const sa = Math.max(0, Math.min(3, num(b.params.saturation, 100) / 100));
+        gl.uniform1i(loc(pr, 'uFilter'), FILTER_INDEX[b.params.filter] || 0);
+        gl.uniform3f(loc(pr, 'uGrade'), br, co, sa);
+    }
+
     function passThrough() {
         const gl = b.gl;
         const pr = use(b.programs.copy);
         target(null, b.W, b.H);
         bindTex(0, b.videoTex);
         gl.uniform1i(loc(pr, 'uTex'), 0);
+        filterUniforms(pr, gl);
         drawQuad();
     }
 
@@ -888,6 +964,7 @@
         gl.uniform1f(loc(pr, 'uSmoothK'), smoothK);
         gl.uniform1f(loc(pr, 'uGlowK'), glowK);
         gl.uniform1f(loc(pr, 'uSharpK'), sharpK);
+        filterUniforms(pr, gl);
         drawQuad();
     }
 
@@ -1045,8 +1122,13 @@
                 smooth: (opts.smooth === undefined ? 40 : opts.smooth),
                 glow: (opts.glow === undefined ? 40 : opts.glow),
                 sharp: (opts.sharp === undefined ? 0 : opts.sharp),
-                faceMode: (opts.faceMode === undefined ? true : !!opts.faceMode)
+                faceMode: (opts.faceMode === undefined ? true : !!opts.faceMode),
+                filter: opts.filter || 'none',
+                brightness: (opts.brightness === undefined ? 100 : opts.brightness),
+                contrast: (opts.contrast === undefined ? 100 : opts.contrast),
+                saturation: (opts.saturation === undefined ? 100 : opts.saturation)
             };
+            b.detReqPending = false;
             b.rawStream = opts.rawStream;
             b.rawTrack = opts.rawStream ? opts.rawStream.getVideoTracks()[0] : null;
             b.vendorBase = opts.vendorBase || 'vendor/mediapipe/';
@@ -1078,23 +1160,39 @@
             b.detBusy = false;
             b.detFrameId++;
 
-            if (b.params.faceMode) {
-                const ok = await ensureDetector();
-                // Se cerró el motor o se pidió otro arranque mientras cargaba
-                // MediaPipe: este arranque viejo no debe reactivar nada.
-                if (gen !== b.gen) return null;
-                if (!ok) {
-                    if (root.dispatchEvent) root.dispatchEvent(new CustomEvent('beauty-detector-unavailable'));
-                    return null;
+            const hasBeauty = b.params.smooth > 0 || b.params.glow > 0 || b.params.sharp > 0;
+            if (b.params.faceMode && hasBeauty) {
+                if (opts.waitDetector === false) {
+                    // En vivo el filtro/color debe salir ya: el motor arranca en
+                    // pass-through y el detector se carga en segundo plano. Si
+                    // falla, se avisa para apagar la belleza sin cortar el video.
+                    b.detReqPending = true;
+                    ensureDetector().then((ok) => {
+                        b.detReqPending = false;
+                        if (gen !== b.gen) return;
+                        if (!ok && root.dispatchEvent) {
+                            root.dispatchEvent(new CustomEvent('beauty-detector-unavailable'));
+                        }
+                    }).catch(() => { b.detReqPending = false; });
+                } else {
+                    const ok = await ensureDetector();
+                    // Se cerró el motor o se pidió otro arranque mientras cargaba
+                    // MediaPipe: este arranque viejo no debe reactivar nada.
+                    if (gen !== b.gen) return null;
+                    if (!ok) {
+                        if (root.dispatchEvent) root.dispatchEvent(new CustomEvent('beauty-detector-unavailable'));
+                        return null;
+                    }
                 }
             }
             if (gen !== b.gen) return null;
 
-            ensureOutStream(opts.fps || 60);
-            // Dimensiona el canvas ya (si el track informa tamaño) para que el
-            // track de salida no nazca a 300x150 y provoque un salto visible.
+            // Dimensiona el canvas ANTES de captureStream: si el track de
+            // salida nace con el canvas por defecto (300x150), Chrome puede
+            // quedarse con ese tamaño y el video llega vacío al preview y al PC.
             const s = b.rawTrack && b.rawTrack.getSettings ? b.rawTrack.getSettings() : null;
             if (s && s.width && s.height) ensureSize(s.width, s.height);
+            ensureOutStream(opts.fps || 60);
             b.active = true;
             b.fps = 0;
             b.frames = 0;
@@ -1109,6 +1207,21 @@
             if ('glow' in p) b.params.glow = p.glow;
             if ('sharp' in p) b.params.sharp = p.sharp;
             if ('faceMode' in p) b.params.faceMode = !!p.faceMode;
+            if ('filter' in p) b.params.filter = p.filter || 'none';
+            if ('brightness' in p) b.params.brightness = p.brightness;
+            if ('contrast' in p) b.params.contrast = p.contrast;
+            if ('saturation' in p) b.params.saturation = p.saturation;
+            const hasBeauty = b.params.smooth > 0 || b.params.glow > 0 || b.params.sharp > 0;
+            if (b.active && b.params.faceMode && hasBeauty &&
+                !b.landmarker && !b.detWorkerReady && !b.detReqPending) {
+                b.detReqPending = true;
+                ensureDetector().then((ok) => {
+                    b.detReqPending = false;
+                    if (!ok && root.dispatchEvent) {
+                        root.dispatchEvent(new CustomEvent('beauty-detector-unavailable'));
+                    }
+                }).catch(() => { b.detReqPending = false; });
+            }
         },
 
         updateRaw(stream) {
@@ -1133,6 +1246,7 @@
         stop() {
             b.active = false;
             b.gen++;
+            b.detReqPending = false;
             if (b.raf) cancelAnimationFrame(b.raf);
             b.raf = 0;
             if (b.outTrack) { try { b.outTrack.stop(); } catch (e) {} }
